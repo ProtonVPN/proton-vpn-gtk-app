@@ -35,6 +35,7 @@ from proton.vpn.core.api import ProtonVPNAPI, VPNAccount
 from proton.vpn.core.session_holder import ClientTypeMetadata
 from proton.vpn.core.vpnconnector import VPNConnector
 from proton.vpn.core.cache_handler import CacheHandler
+from proton.vpn.core.recents import CountryRecent, RecentConnection
 from proton.vpn.core.settings import Settings
 from proton.vpn.session.exceptions import ServerNotFoundError
 from proton.vpn.session.servers import LogicalServer, ServerFeatureEnum, TierEnum
@@ -48,6 +49,7 @@ from proton.vpn.connection.enum import KillSwitchSetting as\
     KillSwitchSettingEnum
 
 from proton.vpn.app.gtk.services import VPNReconnector
+from proton.vpn.app.gtk.services.recents_recorder import RecentsRecorder
 from proton.vpn.app.gtk.services.reconnector.network_monitor import NetworkMonitor
 from proton.vpn.app.gtk.services.reconnector.session_monitor import SessionMonitor
 from proton.vpn.app.gtk.services.reconnector.vpn_monitor import VPNMonitor
@@ -86,7 +88,8 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         vpn_connector: Optional[VPNConnector] = None,
         vpn_reconnector: Optional[VPNReconnector] = None,
         app_config: Optional[AppConfig] = None,
-        cache_handler: CacheHandler = None
+        cache_handler: CacheHandler = None,
+        recents_recorder: Optional[RecentsRecorder] = None
     ):  # pylint: disable=too-many-arguments
         self.executor = executor
 
@@ -108,12 +111,14 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         # Country of the last connection, if it was made at the country
         # level. None otherwise.
         self._last_requested_country: Optional[str] = None
+        self._recents_recorder = recents_recorder or RecentsRecorder(self._api)
 
     async def initialize_vpn_connector(self):
         """
         Runs the required initializations to be able to start new VPN connections.
         """
         self._connector = await self._api.get_vpn_connector()
+        self._connector.register(self._recents_recorder)
 
         self.reconnector = VPNReconnector(
             vpn_data_refresher=self._api.refresher,
@@ -230,27 +235,37 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
 
         return self.connect_to_country(connect_to)
 
-    def connect_to_country(self, country_code: str) -> Future:
+    def connect_to_country(self, country_code: str, record_recent: bool = False) -> Future:
         """
         Establishes a VPN connection to the specified country.
         :param country_code: The ISO3166 code of the country to connect to.
+        :param record_recent: Whether to add the country to the recent
+        connections once the connection succeeds.
         :return: A Future object that resolves once the connection reaches the
         "connected" state.
         """
         self._last_requested_country = country_code
         server = self._api.server_list.get_fastest_in_country(country_code)
-        return self._connect_to_vpn(server)
+        return self._connect_to_vpn(server, self._country_recent(server, record_recent))
 
-    def connect_to_fastest_server(self) -> Future:
+    def connect_to_fastest_server(self, record_recent: bool = False) -> Future:
         """
         Establishes a VPN connection to the fastest server.
+        :param record_recent: Whether to add the country of the fastest server
+        to the recent connections once the connection succeeds.
         :return: A Future object that resolves once the connection reaches the
         "connected" state.
         """
         self._last_requested_country = None
         # FIXME: getting the fastest server takes too long  # pylint: disable=fixme
         server = self._api.server_list.get_fastest()
-        return self._connect_to_vpn(server)
+        return self._connect_to_vpn(server, self._country_recent(server, record_recent))
+
+    @staticmethod
+    def _country_recent(server: LogicalServer, record_recent: bool) -> Optional[CountryRecent]:
+        if not record_recent:
+            return None
+        return CountryRecent(exit_country=server.exit_country)
 
     def connect_to_server(self, server_name: Optional[str] = None) -> Future:
         """
@@ -309,7 +324,13 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         server = random.choice(other_candidates)  # nosec B311
         return self._connect_to_vpn(server)
 
-    def _connect_to_vpn(self, server: LogicalServer) -> Future:
+    def _connect_to_vpn(
+        self, server: LogicalServer, recent: Optional[RecentConnection] = None
+    ) -> Future:
+        # Every connection replaces the pending intent, so that one which
+        # shouldn't be recorded never commits an earlier one.
+        self._recents_recorder.capture(server.id, recent if self.recents_enabled else None)
+
         vpn_server = self._connector.get_vpn_server(
             server, self._api.refresher.client_config
         )
@@ -480,6 +501,13 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         # Retiring FreeRescope means changing this line, and only this line,
         # to `return self.user_tier == TierEnum.FREE`.
         return bool(self.feature_flags.get(FREE_RESCOPE_FLAG)) and self.user_tier == TierEnum.FREE
+
+    @property
+    def recents_enabled(self) -> bool:
+        """Whether recent connections are recorded and shown."""
+        # Recents read the FreeRescope flag only here. When the flag retires,
+        # drop its check: `return self.user_tier != TierEnum.FREE`.
+        return bool(self.feature_flags.get(FREE_RESCOPE_FLAG)) and self.user_tier != TierEnum.FREE
 
     @property
     def connect_at_app_startup(self) -> Optional[str]:

@@ -51,7 +51,7 @@ def make_country_connect_callback(
 ) -> Callable[[], None]:
     """Returns a callback that connects to the specified country."""
     def on_connect():
-        future = controller.connect_to_country(country_code)
+        future = controller.connect_to_country(country_code, record_recent=True)
         future.add_done_callback(lambda f: GLib.idle_add(f.result))
     return on_connect
 

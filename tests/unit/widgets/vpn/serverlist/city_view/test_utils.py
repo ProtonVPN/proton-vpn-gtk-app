@@ -91,9 +91,9 @@ def test_upgrade_required_for_row_preserves_country_connectability_when_upgrade_
     assert upgrade_required_for_row(controller, TierEnum.FREE, free_country) is False
 
 
-def test_make_country_connect_callback_connects_to_the_given_country():
+def test_make_country_connect_callback_connects_to_the_given_country_and_records_it_as_recent():
     controller = Mock(spec=Controller)
 
     make_country_connect_callback(controller, "US")()
 
-    controller.connect_to_country.assert_called_once_with("US")
+    controller.connect_to_country.assert_called_once_with("US", record_recent=True)

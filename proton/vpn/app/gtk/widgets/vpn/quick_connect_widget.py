@@ -305,7 +305,7 @@ class QuickConnectWidget(Gtk.Box):  # pylint: disable=too-many-instance-attribut
 
     def _connect(self):
         logger.info("Connect to fastest server", category="ui.tray", event="connect")
-        future = self._controller.connect_to_fastest_server()
+        future = self._controller.connect_to_fastest_server(record_recent=True)
         future.add_done_callback(lambda f: GLib.idle_add(f.result))  # bubble up exceptions if any.
 
     def _disconnect(self):

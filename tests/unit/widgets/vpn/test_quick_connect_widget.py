@@ -159,7 +159,7 @@ def test_the_same_detail_is_never_written_to_the_button_twice():
     )
 
 
-def test_quick_connect_widget_connects_to_fastest_server_when_the_action_button_is_clicked():
+def test_quick_connect_widget_connects_to_fastest_server_and_records_it_as_recent_when_the_action_button_is_clicked():
     controller_mock = Mock()
     quick_connect_widget = QuickConnectWidget(controller=controller_mock)
     quick_connect_widget.connection_status_update(Disconnected())
@@ -167,7 +167,7 @@ def test_quick_connect_widget_connects_to_fastest_server_when_the_action_button_
     quick_connect_widget.action_button.emit("clicked")
     process_gtk_events()
 
-    controller_mock.connect_to_fastest_server.assert_called_once()
+    controller_mock.connect_to_fastest_server.assert_called_once_with(record_recent=True)
 
 
 def test_quick_connect_widget_disconnects_when_the_action_button_is_clicked_while_connected():

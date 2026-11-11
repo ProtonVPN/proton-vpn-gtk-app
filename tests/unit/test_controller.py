@@ -2,6 +2,7 @@ from unittest.mock import ANY, Mock, call, patch
 import pytest
 
 from proton.vpn.app.gtk.controller import Controller
+from proton.vpn.core.recents import CountryRecent
 from proton.vpn.session.dataclasses import NPSSurveyResponse
 from proton.vpn.session.exceptions import ServerNotFoundError
 from proton.vpn.session.servers import LogicalServer, ServerList, TierEnum
@@ -354,3 +355,85 @@ def test_tray_pinned_servers_returns_pinned_servers_unchanged_when_upgrade_is_no
     )
 
     assert controller.tray_pinned_servers == pinned_servers
+
+
+@pytest.mark.parametrize(
+    "flag_enabled, user_tier, expected",
+    [
+        (True, TierEnum.PLUS, True),
+        (True, TierEnum.FREE, False),
+        (False, TierEnum.PLUS, False),
+    ]
+)
+def test_recents_enabled_requires_the_flag_and_a_paid_user(flag_enabled, user_tier, expected):
+    controller = _controller(flag_enabled=flag_enabled, user_tier=user_tier)
+
+    assert controller.recents_enabled is expected
+
+
+def _recents_controller(flag_enabled=True, user_tier=TierEnum.PLUS):
+    api_mock = Mock()
+    api_mock.refresher.feature_flags.get.return_value = flag_enabled
+    api_mock.user_tier = user_tier
+    api_mock.server_list.get_fastest_in_country.return_value = _server("de-1", exit_country="DE")
+    api_mock.server_list.get_fastest.return_value = _server("nl-1", exit_country="NL")
+    api_mock.server_list.get_by_name.return_value = _server("ch-1", exit_country="CH")
+    recents_recorder_mock = Mock()
+    controller = Controller(
+        executor=Mock(),
+        exception_handler=Mock(),
+        api=api_mock,
+        vpn_connector=Mock(),
+        vpn_reconnector=Mock(),
+        app_config=Mock(),
+        recents_recorder=recents_recorder_mock
+    )
+    return controller, recents_recorder_mock
+
+
+def test_connect_to_country_captures_the_country_as_recent_when_asked_to():
+    controller, recents_recorder_mock = _recents_controller()
+
+    controller.connect_to_country("DE", record_recent=True)
+
+    recents_recorder_mock.capture.assert_called_once_with(
+        "de-1", CountryRecent(exit_country="DE")
+    )
+
+
+def test_connect_to_fastest_server_captures_the_country_of_the_fastest_server_as_recent():
+    controller, recents_recorder_mock = _recents_controller()
+
+    controller.connect_to_fastest_server(record_recent=True)
+
+    recents_recorder_mock.capture.assert_called_once_with(
+        "nl-1", CountryRecent(exit_country="NL")
+    )
+
+
+@pytest.mark.parametrize("connect", [
+    lambda controller: controller.connect_to_country("DE"),
+    lambda controller: controller.connect_to_fastest_server(),
+    lambda controller: controller.connect_to_server("CH#1"),
+    lambda controller: controller.connect_from_tray("DE"),
+])
+def test_connections_not_asked_to_be_recorded_clear_the_pending_recent(connect):
+    controller, recents_recorder_mock = _recents_controller()
+
+    connect(controller)
+
+    recents_recorder_mock.capture.assert_called_once_with(ANY, None)
+
+
+@pytest.mark.parametrize("flag_enabled, user_tier", [
+    (False, TierEnum.PLUS),
+    (True, TierEnum.FREE),
+])
+def test_recents_are_not_captured_when_recents_are_disabled(flag_enabled, user_tier):
+    controller, recents_recorder_mock = _recents_controller(
+        flag_enabled=flag_enabled, user_tier=user_tier
+    )
+
+    controller.connect_to_country("DE", record_recent=True)
+
+    recents_recorder_mock.capture.assert_called_once_with("de-1", None)

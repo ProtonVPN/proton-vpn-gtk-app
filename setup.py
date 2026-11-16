@@ -56,6 +56,7 @@ setup(
         "development": [
             "proton-keyring-linux",
             "behave",
+            "dogtail",
             "pyotp",
             "pytest",
             "pytest-cov",

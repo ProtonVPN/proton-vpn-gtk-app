@@ -1,0 +1,118 @@
+# behave, by example
+
+[behave](https://behave.readthedocs.io/) runs tests written as plain-language scenarios (Gherkin). This folder is a
+small working example against the Proton VPN GTK app: sign in and sign out. The steps drive the app's window
+over the accessibility bus (AT-SPI) with [dogtail](https://gitlab.com/dogtail/dogtail): no mouse, no screenshots.
+
+> **Warning:** the scenarios sign in and out on the machine they run on. Run them on a test machine or
+> VM, not on your workstation.
+
+## The files
+
+```
+behave.ini                      behave's settings (repo root: run behave from there)
+tests/features/
+  signin_signout.feature        scenarios: Rule, Background, Scenario Outline, tagged Examples, tags
+  steps/protonvpn_steps.py      step definitions: the Python behind each step line
+  environment.py                hooks: before/after the run, each scenario (cleanup, @skip)
+  gui_helpers.py                start_app(), click_on(...), input_text(...), get_test_account(...), ...
+```
+
+## How a step line becomes Python
+
+The steps do what a user does on the window, a widget found by the name it shows:
+
+```gherkin
+When I click on "Sign in"
+```
+
+matches
+
+```python
+@when('I click on "{name}"')
+def step_click_on(context, name):          # name == 'Sign in'
+    click_on(context.application, name)    # the showing widget called 'Sign in', its click action
+```
+
+`context.application` is the app's node in the accessibility tree, stored by `Given I open Proton VPN`. A step passes
+when its function returns, fails when it raises (a failed `assert`). After a failed step, the rest of the scenario is
+skipped.
+
+| Step                                         | Does                                                          |
+|----------------------------------------------|---------------------------------------------------------------|
+| `I click on "Sign in"`                       | the showing button labelled `Sign in`                         |
+| `I input "..." in the "Username" field`      | the text field with that name or grey placeholder             |
+| `I select "Sign out" from the menu`          | the headerbar menu's item                                     |
+| `"Connect" is shown`                         | a label, banner or button with that text shows (waits 60 s)   |
+
+The app runs in the C locale, so the names are the English strings of `proton/vpn/app/gtk/`: when a string changes
+there, change it in the feature. The `Given` steps are setup and do several clicks at once: `I am signed out`,
+`I am signed in as "plus_user"`.
+
+## Test accounts in steps
+
+`<user_username>` and `<user_password>` stand for the test account of that user, so no credentials are in the
+feature files:
+
+```gherkin
+When I input "<plus_user_username>" in the "Username" field
+```
+
+An account not set skips the scenario.
+
+## Gherkin in five words
+
+- **Feature**: one `.feature` file, one area of the app.
+- **Rule**: a group of scenarios inside a Feature, with its own Background.
+- **Background**: steps run before each scenario of its Feature or Rule.
+- **Scenario**: one test: Given (start state), When (action), Then (checks). `And` repeats the keyword above.
+- **Scenario Outline** + **Examples**: one scenario run once per table row, `<name>` replaced by the row's value.
+
+## Hooks (environment.py)
+
+behave calls functions by name around the run: `before_all`, `before_feature`, `before_scenario`, `before_step`, and
+the `after_*` ones. Here they close the app after each scenario and sign out at the end, so each
+scenario starts clean.
+
+## Tags
+
+A tag is a word starting with `@` above a Feature, Rule, Scenario or Examples table. Scenarios inherit the tags of the
+Rule and Feature around them. Tags select what runs:
+
+```sh
+python3 -m behave --tags=@free_user                   # only the free user's scenarios
+python3 -m behave --tags="not @free_user"            # all but those
+python3 -m behave --tags="@free_user or @plus_user"   # combine with and / or / not
+```
+
+A tag means nothing to behave until code gives it a meaning: `@skip` is skipped because `before_scenario` in
+`environment.py` checks for it.
+
+## Running
+
+On a test machine or VM with:
+
+- a desktop session (GNOME) with accessibility on: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`
+- an unlocked keyring, `protonvpn-app` installed, and `python3-behave`, `python3-dogtail`
+
+The accounts come from `tests/features/.env` (gitignored), read by `before_all`. A variable already set in the
+environment wins over the file. Not set in either: the scenarios needing that account are skipped.
+
+```sh
+# tests/features/.env
+FREE_USER_USERNAME=...
+FREE_USER_PASSWORD=...
+PLUS_USER_USERNAME=...
+PLUS_USER_PASSWORD=...
+```
+
+```sh
+python3 -m behave                                          # everything
+python3 -m behave tests/features/signin_signout.feature:9 # one scenario, by its line
+python3 -m behave -n "Sign out"                            # scenarios whose name contains "Sign out"
+python3 -m behave --dry-run                                # check every step has a definition, run nothing
+python3 -m behave --stop                                   # stop at the first failure
+```
+
+The app's output goes to `results/protonvpn-app.log`. `--dry-run` lists every step as untested. It can also report a
+Rule holding a Scenario Outline as failed: a behave 1.3 reporting quirk, nothing ran.

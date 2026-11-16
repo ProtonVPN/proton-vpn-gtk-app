@@ -12,3 +12,8 @@ dist/
 package.spec
 po/*.pot
 proton/vpn/app/gtk/locale/binaries/*
+
+# behave output and test accounts
+pretty.output
+results/
+tests/features/.env

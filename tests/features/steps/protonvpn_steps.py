@@ -9,6 +9,7 @@ placeholder ("Username").
 """
 
 import re
+from typing import Optional
 
 import parse
 from behave import given, register_type, then, when
@@ -42,7 +43,7 @@ def skip_without_account(context, user: str) -> None:
     context.scenario.skip(f"no {user}: {user.upper()}_USERNAME and {user.upper()}_PASSWORD not set")
 
 
-def replace_account_placeholders(context, text: str) -> Optional[None]:
+def replace_account_placeholders(context, text: str) -> Optional[str]:
     """Return text with its <user_username> and <user_password> replaced; an account not set: skip the scenario,
     return None."""
     missing = []

@@ -1,4 +1,7 @@
-## What's new (4.19.1)
+## What's new (4.20.0)
+- Minor improvements.
+
+## 4.19.1
 - Bug fixes.
 
 ## 4.19.0

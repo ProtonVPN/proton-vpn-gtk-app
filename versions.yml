@@ -1,3 +1,12 @@
+version: 4.20.0
+time: 2026/11/20 08:03
+author: Luke Titley
+email: luke.titley@proton.ch
+description:
+- "feat: on connecting to country, save recent connection (Elena Švilpė)"
+- "test: Add minimal behave example for the GTK app (Nicola Sella)"
+- "fix: Behave tests (Luke Titley)"
+---
 version: 4.19.1
 time: 2026/11/06 08:03
 author: Axel Langenskiold

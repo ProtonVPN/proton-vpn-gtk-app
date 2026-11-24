@@ -17,9 +17,12 @@ You should have received a copy of the GNU General Public License
 along with ProtonVPN.  If not, see <https://www.gnu.org/licenses/>.
 """
 import time
+from concurrent.futures import Future
 from unittest.mock import Mock
 
 import pytest
+from proton.vpn.connection.states import Disconnected
+from proton.vpn.core.recents import CountryRecent, Recents
 from proton.vpn.session.servers import ServerList
 
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.serverlist import ServerListWidget
@@ -263,3 +266,56 @@ def test_server_list_widget_orders_country_rows_depending_on_user_tier(
 
     country_names = [country_row.country_name for country_row in servers_widget.country_rows]
     assert country_names == expected_country_names
+
+
+def _done_future(result=None, error=None) -> Future:
+    future = Future()
+    if error:
+        future.set_exception(error)
+    else:
+        future.set_result(result)
+    return future
+
+
+def _controller_with_recents(recents_enabled=True, recents=None, error=None):
+    controller = Mock()
+    controller.recents_enabled = recents_enabled
+    controller.active_recent = None
+    controller.load_recents.return_value = _done_future(recents, error)
+    return controller
+
+
+def test_server_list_widget_displays_the_recents_loaded_when_displayed():
+    recents = Recents((CountryRecent(exit_country="AR"),))
+    widget = ServerListWidget(controller=_controller_with_recents(recents=recents))
+
+    widget.display(user_tier=PLUS_TIER, server_list=SERVER_LIST)
+    process_gtk_events()
+
+    assert widget.recents_section.get_visible()
+    assert [row.label for row in widget.recents_section.rows] == ["Argentina"]
+
+
+def test_server_list_widget_hides_recents_when_they_cannot_be_loaded():
+    widget = ServerListWidget(controller=_controller_with_recents(error=OSError("denied")))
+
+    widget.display(user_tier=PLUS_TIER, server_list=SERVER_LIST)
+    process_gtk_events()
+
+    assert not widget.recents_section.get_visible()
+    assert len(widget.country_rows) == 1
+
+
+def test_server_list_widget_passes_connection_states_to_the_recents_section():
+    controller = _controller_with_recents(recents=Recents())
+    widget = ServerListWidget(controller=controller)
+    widget.display(user_tier=PLUS_TIER, server_list=SERVER_LIST)
+    process_gtk_events()
+    controller.load_recents.return_value = _done_future(
+        Recents((CountryRecent(exit_country="AR"),))
+    )
+
+    widget.connection_status_update(Disconnected())
+    process_gtk_events()
+
+    assert [row.label for row in widget.recents_section.rows] == ["Argentina"]

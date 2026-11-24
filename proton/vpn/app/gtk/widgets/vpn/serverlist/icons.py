@@ -231,6 +231,23 @@ class LocationIcon(Gtk.Image):
         self.set_size_request(pixbuf.get_width(), pixbuf.get_height())
 
 
+class RecentIcon(Gtk.Image):
+    """Clock displayed at the start of each recent connection row."""
+
+    SIZE = 16
+
+    def __init__(self):
+        super().__init__()
+        # Loaded as a GIcon, not a pixbuf: GTK only recolors files named
+        # "*-symbolic.svg" this way, so the clock follows the theme's text color.
+        self.set_from_gicon(icons.file_icon("recents/recents-clock-symbolic.svg"))
+        self.set_pixel_size(self.SIZE)
+        self.add_css_class("dim-label")
+        help_text = C_("tooltip", "Recent connection")
+        self.set_tooltip_text(help_text)
+        self.update_property([Gtk.AccessibleProperty.LABEL], [help_text])
+
+
 class CountryFlagIcon(Gtk.Image):
     """Flag displayed on each country row."""
 

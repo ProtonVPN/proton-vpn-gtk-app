@@ -144,6 +144,10 @@ def test_vpn_widget_notifies_child_widgets_on_connection_status_update():
     quick_connect.connection_status_update = Mock(
         side_effect=lambda s: calls.append(("relabel", s))
     )
+    server_list = vpn_widget.server_list_widget
+    server_list.connection_status_update = Mock(
+        side_effect=lambda s: calls.append(("server_list", s))
+    )
 
     state = Connected()
     vpn_widget.status_update(state)
@@ -151,10 +155,11 @@ def test_vpn_widget_notifies_child_widgets_on_connection_status_update():
     process_gtk_events()
 
     assert [name for name, _ in calls] == [
-        "update_status", "describe", "relabel", "announce"
+        "update_status", "describe", "relabel", "server_list", "announce"
     ]
     status_widget.update_status.assert_called_once_with(state)
     quick_connect.connection_status_update.assert_called_once_with(state)
+    server_list.connection_status_update.assert_called_once_with(state)
 
 
 def test_unload_resets_widget_state():

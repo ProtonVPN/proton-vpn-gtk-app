@@ -35,13 +35,15 @@
     margin-right: 4px;
 }
 
-#server-list-widget #server-list-header-row {
+#server-list-widget #server-list-header-row,
+#server-list-widget #recents-section-header {
     /* Gap before the scrollbar */
     margin-right: 4px;
 }
 
 /* Avoid flag shifts right when row button is displayed */
 #server-list-widget #server-list-header-row,
+#server-list-widget #recents-section-title,
 #server-list-widget .row-leave-box,
 #server-list-widget .row-content button.connect-button {
     padding-left: 8px;
@@ -62,18 +64,21 @@
 }
 
 #server-list-widget .row-content button.toggle-button:focus-visible,
+#server-list-widget #recents-section-header button.toggle-button:focus-visible,
 #server-list-widget .row-content button.connect-button:focus-visible {
     outline-color: @interaction-norm;
 }
 
 #server-list-widget .row-content button.connect-button:hover,
-#server-list-widget .row-content button.toggle-button:hover {
+#server-list-widget .row-content button.toggle-button:hover,
+#server-list-widget #recents-section-header button.toggle-button:hover {
     background-color: @interaction-default-hover;
     background-image: image(@interaction-default-hover);
 }
 
 #server-list-widget .row-content button.connect-button:active,
-#server-list-widget .row-content button.toggle-button:active {
+#server-list-widget .row-content button.toggle-button:active,
+#server-list-widget #recents-section-header button.toggle-button:active {
     background-color: @interaction-default-active;
     background-image: image(@interaction-default-active);
 }

@@ -28,6 +28,7 @@ from unittest.mock import Mock
 from gi.repository import GLib, GObject
 
 from proton.vpn import logging as proton_logging
+from proton.vpn.connection import states
 from proton.vpn.app.gtk import Gtk
 from proton.vpn.app.gtk.controller import Controller
 from proton.vpn.app.gtk.utils.country import country_name_sort_key
@@ -36,6 +37,7 @@ from proton.vpn.session.servers import ServerList, TierEnum
 from proton.vpn.session.servers.server_list_fetcher import ServerListFetcher
 
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.country_row import CountryRow
+from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.recents_section import RecentsSection
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.server_list_header_row import (
     ServerListHeaderRow,
 )
@@ -48,7 +50,7 @@ from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.utils import (
 logger = proton_logging.getLogger(__name__)
 
 
-class ServerListWidget(Gtk.ScrolledWindow):
+class ServerListWidget(Gtk.ScrolledWindow):  # pylint: disable=too-many-instance-attributes
     """Server list widget displaying countries, locations and their servers."""
 
     def __init__(self, controller: Controller, search_entry: SearchEntry | None = None):
@@ -77,6 +79,9 @@ class ServerListWidget(Gtk.ScrolledWindow):
         self._header_row = ServerListHeaderRow()
         self._container.prepend(self._header_row)
 
+        self._recents_section = RecentsSection(controller)
+        self._container.prepend(self._recents_section)
+
         self._country_rows_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self._country_rows_container.set_name("country-rows-container")
         self._country_rows_container.set_vexpand(True)
@@ -89,6 +94,7 @@ class ServerListWidget(Gtk.ScrolledWindow):
         """Builds and displays the server list."""
         self._user_tier = user_tier
         self._populate_countries(server_list)
+        self._recents_section.load()
         self._controller.set_server_list_updated_callback(self._on_server_list_update)
         self._controller.set_server_loads_updated_callback(self._on_server_loads_update)
         self._controller.set_location_names_updated_callback(self._on_location_names_update)
@@ -117,6 +123,10 @@ class ServerListWidget(Gtk.ScrolledWindow):
                     country.focus_on_location(location.name)
                     return
 
+    def connection_status_update(self, connection_state: states.State):
+        """Updates the widget when the VPN connection state changes."""
+        self._recents_section.connection_status_update(connection_state)
+
     @GObject.Signal(name="ui-updated")
     def ui_updated(self):
         """Signal emitted once the server list within the UI has been updated.
@@ -124,6 +134,11 @@ class ServerListWidget(Gtk.ScrolledWindow):
 
     def _populate_countries(self, server_list: ServerList):
         self._display_country_rows(server_list)
+
+    @property
+    def recents_section(self) -> RecentsSection:
+        """Returns the section displaying the recent connections."""
+        return self._recents_section
 
     @property
     def country_rows(self) -> List[CountryRow]:
@@ -211,6 +226,7 @@ class ServerListWidget(Gtk.ScrolledWindow):
         self._controller.unset_server_loads_updated_callback()
         self._controller.unset_location_names_updated_callback()
         self._remove_country_rows()
+        self._recents_section.clear()
 
 
 def _on_activate(app):

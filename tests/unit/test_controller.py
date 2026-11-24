@@ -1,8 +1,7 @@
-from unittest.mock import ANY, Mock, call, patch
+from unittest.mock import Mock, patch
 import pytest
 
 from proton.vpn.app.gtk.controller import Controller
-from proton.vpn.core.recents import CountryRecent
 from proton.vpn.session.dataclasses import NPSSurveyResponse
 from proton.vpn.session.exceptions import ServerNotFoundError
 from proton.vpn.session.servers import LogicalServer, ServerList, TierEnum
@@ -55,20 +54,27 @@ def test_autoconnect_feature(
             mock_method.assert_called_once()
 
 
-def test_connect_to_country_delegates_server_selection_to_the_server_list():
+@pytest.mark.parametrize("connect, api_method, args", [
+    (lambda controller: controller.connect_to_country("US"), "connect_to_country", ("US",)),
+    (lambda controller: controller.connect_to_fastest_server(), "connect_to_fastest_server", ()),
+    (lambda controller: controller.connect_to_server("US#1"), "connect_to_server", ("US#1",)),
+])
+def test_connections_are_started_by_the_api(connect, api_method, args):
+    mock_executor = Mock()
     mock_api = Mock()
     controller = Controller(
-        executor=Mock(),
+        executor=mock_executor,
         exception_handler=Mock(),
         api=mock_api,
-        vpn_connector=Mock(),  # needed so _connect_to_vpn doesn't crash on None
+        vpn_connector=Mock(),
         vpn_reconnector=Mock(),
         app_config=Mock()
     )
 
-    controller.connect_to_country("US")
+    future = connect(controller)
 
-    mock_api.server_list.get_fastest_in_country.assert_called_once_with("US")
+    assert mock_executor.submit.call_args.args == (getattr(mock_api, api_method), *args)
+    assert future is mock_executor.submit.return_value
 
 
 def _server(server_id, exit_country="US", tier=TierEnum.FREE, score=1.0, features=0):
@@ -88,65 +94,73 @@ def _server(server_id, exit_country="US", tier=TierEnum.FREE, score=1.0, feature
 def _controller_with_servers(servers, current_server_id, user_tier=TierEnum.FREE):
     mock_api = Mock()
     mock_api.server_list = ServerList(user_tier=user_tier, logicals=servers)
-    vpn_connector_mock = Mock(current_server_id=current_server_id)
+    mock_executor = Mock()
     controller = Controller(
-        executor=Mock(),
+        executor=mock_executor,
         exception_handler=Mock(),
         api=mock_api,
-        vpn_connector=vpn_connector_mock,
+        vpn_connector=Mock(current_server_id=current_server_id),
         vpn_reconnector=Mock(),
         app_config=Mock()
     )
-    return controller, vpn_connector_mock
+
+    def servers_connected_to():
+        """Names of the servers connected to through api.connect_to_server, in order."""
+        return [
+            submitted.args[1] for submitted in mock_executor.submit.call_args_list
+            if submitted.args[0] is mock_api.connect_to_server
+        ]
+
+    return controller, servers_connected_to
 
 
 def test_connect_to_random_server_picks_within_the_given_country():
     current_server = _server("1", exit_country="CA")
     other_server_in_country = _server("2", exit_country="CA")
     server_in_other_country = _server("3", exit_country="US")
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [current_server, other_server_in_country, server_in_other_country],
         current_server_id=current_server.id
     )
 
     controller.connect_to_random_server(from_country="CA")
 
-    vpn_connector_mock.get_vpn_server.assert_called_once_with(other_server_in_country, ANY)
+    assert servers_connected_to() == [other_server_in_country.name]
 
 
 def test_connect_to_random_server_picks_from_any_country_when_from_country_is_none():
     current_server = _server("1", exit_country="CA")
     server_in_other_country = _server("2", exit_country="US")
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [current_server, server_in_other_country], current_server_id=current_server.id
     )
 
     controller.connect_to_random_server(from_country=None)
 
-    vpn_connector_mock.get_vpn_server.assert_called_once_with(server_in_other_country, ANY)
+    assert servers_connected_to() == [server_in_other_country.name]
 
 
 def test_connect_to_random_server_returns_the_current_server_when_it_is_the_only_one_available():
     only_server = _server("1", exit_country="CA")
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [only_server], current_server_id=only_server.id
     )
 
     controller.connect_to_random_server(from_country="CA")
 
-    vpn_connector_mock.get_vpn_server.assert_called_once_with(only_server, ANY)
+    assert servers_connected_to() == [only_server.name]
 
 
 def test_connect_to_random_server_never_returns_a_server_above_the_user_tier():
     current_server = _server("1", exit_country="CA", tier=TierEnum.FREE)
     paid_server = _server("2", exit_country="CA", tier=TierEnum.PLUS)
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [current_server, paid_server], current_server_id=current_server.id, user_tier=TierEnum.FREE
     )
 
     controller.connect_to_random_server(from_country="CA")
 
-    vpn_connector_mock.get_vpn_server.assert_called_once_with(current_server, ANY)
+    assert servers_connected_to() == [current_server.name]
 
 
 def test_connect_to_random_server_raises_when_no_server_is_available():
@@ -162,7 +176,7 @@ def test_change_server_uses_the_country_of_the_last_country_connection():
     current_server = _server("1", exit_country="CA")
     other_server_in_country = _server("2", exit_country="CA")
     server_in_other_country = _server("3", exit_country="US")
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [current_server, other_server_in_country, server_in_other_country],
         current_server_id=current_server.id
     )
@@ -170,51 +184,48 @@ def test_change_server_uses_the_country_of_the_last_country_connection():
 
     controller.change_server()
 
-    vpn_connector_mock.get_vpn_server.assert_called_with(other_server_in_country, ANY)
+    assert servers_connected_to() == [other_server_in_country.name]
 
 
 def test_change_server_uses_any_country_after_connecting_to_the_fastest_server():
     current_server = _server("1", exit_country="CA")
     server_in_other_country = _server("2", exit_country="US")
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [current_server, server_in_other_country], current_server_id=current_server.id
     )
     controller.connect_to_fastest_server()
 
     controller.change_server()
 
-    vpn_connector_mock.get_vpn_server.assert_called_with(server_in_other_country, ANY)
+    assert servers_connected_to() == [server_in_other_country.name]
 
 
 def test_change_server_uses_any_country_when_no_connection_was_requested_yet():
     current_server = _server("1", exit_country="CA")
     server_in_other_country = _server("2", exit_country="US")
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [current_server, server_in_other_country], current_server_id=current_server.id
     )
 
     controller.change_server()
 
-    vpn_connector_mock.get_vpn_server.assert_called_once_with(server_in_other_country, ANY)
+    assert servers_connected_to() == [server_in_other_country.name]
 
 
 def test_change_server_keeps_the_scope_of_the_last_requested_connection_across_repeated_changes():
     current_server = _server("1", exit_country="CA")
     other_server_in_country = _server("2", exit_country="CA")
     server_in_other_country = _server("3", exit_country="US")
-    controller, vpn_connector_mock = _controller_with_servers(
+    controller, servers_connected_to = _controller_with_servers(
         [current_server, other_server_in_country, server_in_other_country],
         current_server_id=current_server.id
     )
     controller.connect_to_country("CA")
-    vpn_connector_mock.get_vpn_server.reset_mock()
 
     controller.change_server()
     controller.change_server()
 
-    assert vpn_connector_mock.get_vpn_server.call_args_list == [
-        call(other_server_in_country, ANY), call(other_server_in_country, ANY)
-    ]
+    assert servers_connected_to() == [other_server_in_country.name, other_server_in_country.name]
 
 
 def test_submit_nps_survey_response_delegates_to_api():
@@ -232,6 +243,23 @@ def test_submit_nps_survey_response_delegates_to_api():
     controller.submit_nps_survey_response(nps_response)
 
     mock_executor.submit.assert_called_once_with(mock_api.submit_nps_response, nps_response)
+
+
+def test_load_recents_delegates_to_api():
+    mock_executor = Mock()
+    mock_api = Mock()
+    controller = Controller(
+        executor=mock_executor,
+        exception_handler=Mock(),
+        api=mock_api,
+        vpn_reconnector=Mock(),
+        app_config=Mock()
+    )
+
+    future = controller.load_recents()
+
+    mock_executor.submit.assert_called_once_with(mock_api.load_recents)
+    assert future is mock_executor.submit.return_value
 
 
 def test_set_notification_seen_delegates_to_api():
@@ -357,83 +385,39 @@ def test_tray_pinned_servers_returns_pinned_servers_unchanged_when_upgrade_is_no
     assert controller.tray_pinned_servers == pinned_servers
 
 
-@pytest.mark.parametrize(
-    "flag_enabled, user_tier, expected",
-    [
-        (True, TierEnum.PLUS, True),
-        (True, TierEnum.FREE, False),
-        (False, TierEnum.PLUS, False),
-    ]
-)
-def test_recents_enabled_requires_the_flag_and_a_paid_user(flag_enabled, user_tier, expected):
-    controller = _controller(flag_enabled=flag_enabled, user_tier=user_tier)
-
-    assert controller.recents_enabled is expected
-
-
-def _recents_controller(flag_enabled=True, user_tier=TierEnum.PLUS):
-    api_mock = Mock()
-    api_mock.refresher.feature_flags.get.return_value = flag_enabled
-    api_mock.user_tier = user_tier
-    api_mock.server_list.get_fastest_in_country.return_value = _server("de-1", exit_country="DE")
-    api_mock.server_list.get_fastest.return_value = _server("nl-1", exit_country="NL")
-    api_mock.server_list.get_by_name.return_value = _server("ch-1", exit_country="CH")
-    recents_recorder_mock = Mock()
+def _recents_controller():
+    executor_mock = Mock()
     controller = Controller(
-        executor=Mock(),
+        executor=executor_mock,
         exception_handler=Mock(),
-        api=api_mock,
+        api=Mock(),
         vpn_connector=Mock(),
         vpn_reconnector=Mock(),
         app_config=Mock(),
-        recents_recorder=recents_recorder_mock
     )
-    return controller, recents_recorder_mock
+    return controller, executor_mock
 
 
-def test_connect_to_country_captures_the_country_as_recent_when_asked_to():
-    controller, recents_recorder_mock = _recents_controller()
+@pytest.mark.parametrize("connect", [
+    lambda controller: controller.connect_to_country("DE", record_recent=True),
+    lambda controller: controller.connect_to_fastest_server(record_recent=True),
+])
+def test_connections_asked_to_be_recorded_are_recorded_by_the_api(connect):
+    controller, executor_mock = _recents_controller()
 
-    controller.connect_to_country("DE", record_recent=True)
+    connect(controller)
 
-    recents_recorder_mock.capture.assert_called_once_with(
-        "de-1", CountryRecent(exit_country="DE")
-    )
-
-
-def test_connect_to_fastest_server_captures_the_country_of_the_fastest_server_as_recent():
-    controller, recents_recorder_mock = _recents_controller()
-
-    controller.connect_to_fastest_server(record_recent=True)
-
-    recents_recorder_mock.capture.assert_called_once_with(
-        "nl-1", CountryRecent(exit_country="NL")
-    )
+    assert executor_mock.submit.call_args.kwargs == {"record_recent": True}
 
 
 @pytest.mark.parametrize("connect", [
     lambda controller: controller.connect_to_country("DE"),
     lambda controller: controller.connect_to_fastest_server(),
-    lambda controller: controller.connect_to_server("CH#1"),
     lambda controller: controller.connect_from_tray("DE"),
 ])
-def test_connections_not_asked_to_be_recorded_clear_the_pending_recent(connect):
-    controller, recents_recorder_mock = _recents_controller()
+def test_connections_not_asked_to_be_recorded_are_not_recorded_by_the_api(connect):
+    controller, executor_mock = _recents_controller()
 
     connect(controller)
 
-    recents_recorder_mock.capture.assert_called_once_with(ANY, None)
-
-
-@pytest.mark.parametrize("flag_enabled, user_tier", [
-    (False, TierEnum.PLUS),
-    (True, TierEnum.FREE),
-])
-def test_recents_are_not_captured_when_recents_are_disabled(flag_enabled, user_tier):
-    controller, recents_recorder_mock = _recents_controller(
-        flag_enabled=flag_enabled, user_tier=user_tier
-    )
-
-    controller.connect_to_country("DE", record_recent=True)
-
-    recents_recorder_mock.capture.assert_called_once_with("de-1", None)
+    assert executor_mock.submit.call_args.kwargs == {"record_recent": False}

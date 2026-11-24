@@ -159,6 +159,7 @@ class VPNWidget(Gtk.Box):
             self.connection_status_widget.accessible_details
         )
         self.quick_connect_widget.connection_status_update(state)
+        self.server_list_widget.connection_status_update(state)
         self.connection_status_widget.announce_state_change(state)
 
     @GObject.Signal

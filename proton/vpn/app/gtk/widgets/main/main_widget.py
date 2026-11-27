@@ -192,6 +192,13 @@ class MainWidget(Gtk.Overlay):
         )
         self._display_login_widget()
 
+    def on_app_version_not_supported(self, error_message: str):
+        """This method is called by the exception handler once the API no
+        longer supports this app version. As for an expired session, the
+        session was already cleared: the login page is shown with the error."""
+        self._display_login_widget()
+        self.notifications.show_error_message(error_message)
+
     def logout(self):
         """Logs out the user."""
         self._main_window.header_bar.menu.logout_button_click()

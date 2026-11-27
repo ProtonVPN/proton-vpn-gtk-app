@@ -25,6 +25,7 @@ import pytest
 from proton.session.exceptions import ProtonAPINotReachable, ProtonAPIError, \
     ProtonAPIAuthenticationNeeded, ProtonAPIMissingScopeError
 from proton.vpn.connection.exceptions import NotYetValidCertificateError
+from proton.vpn.session.exceptions import AppVersionNotSupportedError
 
 from proton.vpn.app.gtk.utils.exception_handler import ExceptionHandler
 from proton.vpn.app.gtk.widgets.main.main_widget import MainWidget
@@ -230,3 +231,38 @@ def test_not_yet_valid_certificate_error_shows_dialog():
         title=ExceptionHandler.TIME_OUT_OF_SYNC_ERROR_TITLE,
         message=ExceptionHandler.TIME_OUT_OF_SYNC_ERROR_MESSAGE
     )
+
+
+def _app_version_not_supported_error() -> AppVersionNotSupportedError:
+    return AppVersionNotSupportedError(
+        http_code=422,
+        http_headers={},
+        json_data={
+            "Code": 5003,
+            "Error": "This version of the app is no longer supported, "
+                     "please update to continue using the app",
+        }
+    )
+
+
+def test_app_version_not_supported_error_shows_login_page_with_error_message():
+    main_widget_mock = Mock(MainWidget)
+    exception_handler = ExceptionHandler(main_widget=main_widget_mock)
+    error = _app_version_not_supported_error()
+
+    exception_handler.handle_exception(type(error), error, None)
+
+    main_widget_mock.on_app_version_not_supported.assert_called_once_with(error.error)
+    main_widget_mock.logout.assert_not_called()
+    main_widget_mock.notifications.show_error_message.assert_not_called()
+
+
+def test_other_api_errors_with_the_same_body_code_are_shown_as_api_errors():
+    main_widget_mock = Mock(MainWidget)
+    exception_handler = ExceptionHandler(main_widget=main_widget_mock)
+    error = ProtonAPIError(400, {}, {"Code": 5003, "Error": "Some other error"})
+
+    exception_handler.handle_exception(type(error), error, None)
+
+    main_widget_mock.on_app_version_not_supported.assert_not_called()
+    main_widget_mock.notifications.show_error_message.assert_called_once_with("Some other error")

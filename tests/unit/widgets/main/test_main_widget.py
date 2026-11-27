@@ -121,6 +121,30 @@ def test_main_widget_switches_to_login_widget_and_shows_error_dialog_on_session_
     assert main_window_mock.header_bar.menu.logout_enabled is False
 
 
+def test_main_widget_switches_to_login_widget_and_shows_error_message_on_app_version_not_supported():
+    main_window_mock = Mock()
+    notifications_mock = Mock()
+    notifications_mock.notification_bar = NotificationBar()
+    controller_mock = Mock()
+    controller_mock.get_settings.return_value.killswitch = 0
+
+    main_widget = MainWidget(
+        controller=controller_mock,
+        main_window=main_window_mock,
+        notifications=notifications_mock,
+        overlay_widget=OverlayWidget()
+    )
+    main_widget.vpn_widget = main_widget._create_vpn_widget()
+    main_widget.active_widget = main_widget.vpn_widget
+    main_widget.on_app_version_not_supported("Update the app")
+
+    assert main_widget.active_widget is main_widget.login_widget
+    notifications_mock.show_error_message.assert_called_once_with("Update the app")
+    notifications_mock.show_error_dialog.assert_not_called()
+    main_window_mock.header_bar.menu.logout_button_click.assert_not_called()
+    assert main_window_mock.header_bar.menu.logout_enabled is False
+
+
 def test_run_start_actions_when_user_is_not_logged_in_and_start_the_app_with_login_widget():
     """This tests mainly the scenario where the user logs in for the first time
     and we ensure that after a successfull login, auto-connect is not triggered."""

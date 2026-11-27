@@ -30,7 +30,7 @@ from proton.vpn.connection.exceptions import AuthenticationError, \
     HardJailedTwoFAError, NotYetValidCertificateError
 from proton.session.exceptions import ProtonAPINotReachable, ProtonAPIError, \
     ProtonAPIAuthenticationNeeded, ProtonAPIMissingScopeError
-from proton.vpn.session.exceptions import ServerNotFoundError
+from proton.vpn.session.exceptions import AppVersionNotSupportedError, ServerNotFoundError
 from proton.vpn import logging
 
 gi.require_version("Gtk", "4.0")
@@ -237,7 +237,21 @@ class ExceptionHandler:
             on_dialog_closed=on_dialog_closed
         )
 
+    def _on_app_version_not_supported(self, exc_type, exc_value, exc_traceback):
+        """The API no longer supports this app version. api-core already
+        cleared the session: show the login page, as for an expired session."""
+        logger.error(
+            exc_value.error,
+            category="APP", event="ERROR",
+            exc_info=(exc_type, exc_value, exc_traceback)
+        )
+        if self.main_widget:
+            self.main_widget.on_app_version_not_supported(exc_value.error)
+
     def _on_proton_api_error(self, exc_type, exc_value, exc_traceback):
+        if isinstance(exc_value, AppVersionNotSupportedError):
+            self._on_app_version_not_supported(exc_type, exc_value, exc_traceback)
+            return
         if self.main_widget:
             self.main_widget.notifications.show_error_message(exc_value.error)
         logger.error(

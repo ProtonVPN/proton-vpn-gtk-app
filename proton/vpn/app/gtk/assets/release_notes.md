@@ -1,4 +1,7 @@
-## What's new (4.20.0)
+## What's new (4.21.0)
+- Minor improvements.
+
+## 4.20.0
 - Minor improvements.
 
 ## 4.19.1

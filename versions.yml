@@ -1,3 +1,10 @@
+version: 4.21.0
+time: 2026/11/27 08:03
+author: Elena Švilpė
+email: elena.svilpe@proton.ch
+description:
+- "feat: [VPNLINUX-1980] display Recents section in serverlist (Elena Švilpė)"
+---
 version: 4.20.0
 time: 2026/11/20 08:03
 author: Luke Titley

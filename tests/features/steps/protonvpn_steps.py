@@ -64,6 +64,7 @@ def replace_account_placeholders(context, text: str) -> Optional[str]:
 
 @given("I open Proton VPN")
 def step_open(context):
+    context.config.userdata["app_opened"] = "yes"  # environment.py's after_all signs out
     context.app_process = start_app()
     context.application = get_application(context.app_process)
     wait_for_start_screen(context.application)

@@ -33,6 +33,7 @@ from proton.vpn.session.servers import ServerFeatureEnum, TierEnum
 from proton.vpn.app.gtk.widgets.main.notifications import Notifications
 from proton.vpn.app.gtk.widgets.vpn.free_countries_summary import FreeCountriesSummary
 from proton.vpn.app.gtk.widgets.vpn.port_forward_widget import PortForwardRevealer
+from proton.vpn.app.gtk.widgets.vpn.kill_switch_owned_dialog import KillSwitchOwnedDialog
 from proton.vpn.app.gtk.widgets.headerbar.menu.settings.split_tunneling.split_tunneling import \
     SPLIT_TUNNELING_TOGGLE_SETTING_NAME
 from proton.vpn.app.gtk.widgets.vpn.serverlist.icons import CountryFlagIcon
@@ -68,6 +69,7 @@ class VPNConnectionStatusWidget(Gtk.Box):  # pylint: disable=too-many-instance-a
         self, controller: Controller,
         notifications: Notifications,
         announce: Callable[[Gtk.Widget, str, bool], None] = accessibility.announce,
+        kill_switch_owned_dialog: Optional[KillSwitchOwnedDialog] = None,
     ):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
 
@@ -75,6 +77,9 @@ class VPNConnectionStatusWidget(Gtk.Box):  # pylint: disable=too-many-instance-a
         self._controller = controller
         self._notifications = notifications
         self._announce = announce
+        self._kill_switch_owned_dialog = (
+            kill_switch_owned_dialog or KillSwitchOwnedDialog(controller)
+        )
         self._last_status: Optional[str] = None
         self._last_details: Optional[str] = None
 
@@ -221,6 +226,7 @@ class VPNConnectionStatusWidget(Gtk.Box):  # pylint: disable=too-many-instance-a
 
         if not error:
             self._error_detail_label.set_text("")
+            self._kill_switch_owned_dialog.close()
 
         if connecting or (disconnecting and reconnecting):
             self._show_spinner()
@@ -336,8 +342,16 @@ class VPNConnectionStatusWidget(Gtk.Box):  # pylint: disable=too-many-instance-a
                 message=self.MAXIMUM_SESSIONS_ERROR,
                 title=C_("title", "Connection error: session limit reached")
             )
+        elif isinstance(last_connection_event, events.KillSwitchPermissionDenied):
+            error_detail = C_("error", "Kill switch turned on by another user")
+            self._kill_switch_owned_dialog.show(parent=self._parent_window)
         if error_detail:
             self._error_detail_label.set_text(error_detail)
+
+    @property
+    def _parent_window(self) -> Optional[Gtk.Window]:
+        root = self.get_root()
+        return root if isinstance(root, Gtk.Window) else None
 
     def _update_connection_details(self, connection, disconnected: bool):
         if not self._controller.user_logged_in:

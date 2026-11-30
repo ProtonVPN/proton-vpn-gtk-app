@@ -123,6 +123,22 @@ class VPNReconnector:  # pylint: disable=too-many-instance-attributes
             and not isinstance(self._vpn_connector.current_state.context.event, events.AuthDenied)
         )
 
+    @property
+    def _requires_user_action(self) -> bool:
+        """
+        Returns True if the connection failed in a way that retrying can't fix on its own.
+
+        When another user owns the kill switch, every attempt fails the same way until the
+        user turns it off (see KillSwitchOwnedDialog), so retrying would only fail again.
+        """
+        return (
+            isinstance(self._vpn_connector.current_state, states.Error)
+            and isinstance(
+                self._vpn_connector.current_state.context.event,
+                events.KillSwitchPermissionDenied
+            )
+        )
+
     def schedule_reconnection(self) -> bool:
         """Schedules a reconnection attempt.
 
@@ -181,6 +197,10 @@ class VPNReconnector:  # pylint: disable=too-many-instance-attributes
             logger.debug("VPN reconnection not possible: fatal connection error.")
             return
 
+        if self._requires_user_action:  # noqa: E501 # pylint: disable=line-too-long # nosemgrep: python.lang.maintainability.is-function-without-parentheses.is-function-without-parentheses
+            logger.debug("VPN reconnection not possible: user action required.")
+            return
+
         self.schedule_reconnection()
 
     def _on_network_up(self):
@@ -200,6 +220,10 @@ class VPNReconnector:  # pylint: disable=too-many-instance-attributes
             logger.debug("VPN reconnection not possible: fatal connection error.")
             return
 
+        if self._requires_user_action:  # noqa: E501 # pylint: disable=line-too-long # nosemgrep: python.lang.maintainability.is-function-without-parentheses.is-function-without-parentheses
+            logger.debug("VPN reconnection not possible: user action required.")
+            return
+
         self.schedule_reconnection()
 
     def _on_vpn_drop(self, event: events.Event):
@@ -210,6 +234,11 @@ class VPNReconnector:  # pylint: disable=too-many-instance-attributes
             return
 
         if isinstance(event, events.MaximumSessionsReached):
+            return
+
+        if isinstance(event, events.KillSwitchPermissionDenied):
+            # Retrying fails the same way until the user turns off the other user's kill switch.
+            logger.info("VPN reconnection not possible: kill switch owned by another user.")
             return
 
         if isinstance(event, events.TwoFARequired):
@@ -257,24 +286,47 @@ class VPNReconnector:  # pylint: disable=too-many-instance-attributes
             self.schedule_reconnection()
             return False
 
-        vpn_server = self._get_vpn_server(connection.server_id)
-        if vpn_server:
-            future = self._executor.submit(
-                self._vpn_connector.connect,
-                vpn_server,
-                connection.protocol,
-                connection.backend
-            )
-            future.add_done_callback(lambda f: GLib.idle_add(f.result))
+        if self._connect_again(connection):
             self._increase_retry_counter()
-        else:
+
+        return False  # Remove periodic source
+
+    def reconnect_now(self) -> bool:
+        """
+        Connects again to the server of the current connection, right away.
+
+        Unlike automatic reconnections, it isn't delayed nor counted as a retry. Meant for
+        when the user fixed what made the connection fail.
+
+        :return: True if the connection was requested, False if there's no connection
+            to reconnect or its server is no longer in the server list.
+        """
+        connection = self._vpn_connector.current_connection
+        if not connection:
+            logger.warning("VPN reconnection not possible: no connection to reconnect.")
+            return False
+
+        logger.info("Reconnecting on user request...")
+        return self._connect_again(connection)
+
+    def _connect_again(self, connection: VPNConnection) -> bool:
+        vpn_server = self._get_vpn_server(connection.server_id)
+        if not vpn_server:
             # The server was removed from the server list after the user had connected to it.
             logger.warning(
                 "VPN Reconnection not possible: logical server not found "
                 f"(id = {connection.server_id})"
             )
+            return False
 
-        return False  # Remove periodic source
+        future = self._executor.submit(
+            self._vpn_connector.connect,
+            vpn_server,
+            connection.protocol,
+            connection.backend
+        )
+        future.add_done_callback(lambda f: GLib.idle_add(f.result))
+        return True
 
     def _get_vpn_server(self, server_id: str):
         logical_server = self._vpn_data_refresher.server_list.get_by_id(server_id)

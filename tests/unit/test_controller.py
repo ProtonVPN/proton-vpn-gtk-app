@@ -277,6 +277,40 @@ def test_set_notification_seen_delegates_to_api():
     mock_api.set_notification_seen.assert_called_once_with("survey-123")
 
 
+def test_turn_off_kill_switch_as_admin_runs_the_kill_switch_disabler_on_the_executor():
+    mock_executor = Mock()
+    mock_disabler = Mock()
+    controller = Controller(
+        executor=mock_executor,
+        exception_handler=Mock(),
+        api=Mock(),
+        vpn_reconnector=Mock(),
+        app_config=Mock(),
+        kill_switch_disabler=mock_disabler,
+    )
+
+    future = controller.turn_off_kill_switch_as_admin()
+
+    mock_executor.submit.assert_called_once_with(mock_disabler.disable)
+    assert future is mock_executor.submit.return_value
+
+
+def test_reconnect_delegates_to_the_reconnector():
+    mock_reconnector = Mock()
+    mock_reconnector.reconnect_now.return_value = True
+    controller = Controller(
+        executor=Mock(),
+        exception_handler=Mock(),
+        api=Mock(),
+        vpn_reconnector=mock_reconnector,
+        app_config=Mock()
+    )
+
+    assert controller.reconnect()
+
+    mock_reconnector.reconnect_now.assert_called_once_with()
+
+
 @patch("proton.vpn.app.gtk.controller.Controller.get_settings")
 def test_get_available_protocols_returns_list_of_protocols_which_includes_wireguard_when_feature_flag_is_disabled_and_selected_protocol_is_wireguard(mock_get_settings):
     mock_connector = Mock()

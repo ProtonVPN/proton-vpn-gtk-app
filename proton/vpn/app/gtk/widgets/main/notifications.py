@@ -60,14 +60,19 @@ def build_error_dialog(  # pylint: disable=too-many-arguments
     for button in buttons:
         dialog.add_button(button.label, button.response_type)
 
+    dialog.set_modal(True)
+    set_dialog_message(dialog, message, hint)
+    return dialog
+
+
+def set_dialog_message(dialog: Gtk.MessageDialog, message: str, hint: Optional[str] = None):
+    """Sets the text below the title of a dialog built by `build_error_dialog`."""
     secondary_text = message
     if hint:
         secondary_text += f"\n\n<span size=\"smaller\" weight=\"light\">{hint}</span>"
 
-    dialog.set_modal(True)
     dialog.props.secondary_text = secondary_text
     dialog.props.secondary_use_markup = True
-    return dialog
 
 
 class Notifications:

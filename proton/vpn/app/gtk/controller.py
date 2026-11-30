@@ -37,6 +37,7 @@ from proton.vpn.core.vpnconnector import VPNConnector
 from proton.vpn.core.cache_handler import CacheHandler
 from proton.vpn.core.recents import RecentConnection
 from proton.vpn.core.settings import Settings
+from proton.vpn.killswitch.disabler import KillSwitchDisabler
 from proton.vpn.session.exceptions import ServerNotFoundError
 from proton.vpn.session.servers import ServerFeatureEnum, TierEnum
 from proton.vpn.session.session import \
@@ -87,7 +88,8 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         vpn_connector: Optional[VPNConnector] = None,
         vpn_reconnector: Optional[VPNReconnector] = None,
         app_config: Optional[AppConfig] = None,
-        cache_handler: CacheHandler = None
+        cache_handler: CacheHandler = None,
+        kill_switch_disabler: Optional[KillSwitchDisabler] = None,
     ):  # pylint: disable=too-many-arguments
         self.executor = executor
 
@@ -109,6 +111,7 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         # Country of the last connection, if it was made at the country
         # level. None otherwise.
         self._last_requested_country: Optional[str] = None
+        self._kill_switch_disabler = kill_switch_disabler or KillSwitchDisabler()
 
     async def initialize_vpn_connector(self):
         """
@@ -325,6 +328,14 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         """
         return self.executor.submit(self._connector.disconnect)
 
+    def reconnect(self) -> bool:
+        """
+        Connects again, right away, to the server of the current connection
+        (e.g. one that failed), with the same protocol.
+        :return: True if the connection was requested and False otherwise.
+        """
+        return self.reconnector.reconnect_now()
+
     @property
     def account_name(self) -> str:
         """Returns account name."""
@@ -450,6 +461,14 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         settings = self.get_settings()
         settings.killswitch = KillSwitchSettingEnum.OFF
         return self.save_settings(settings)
+
+    def turn_off_kill_switch_as_admin(self) -> Future:
+        """
+        Turns off the kill switch as root, whoever turned it on, asking for an
+        administrator password. For when another user owns it.
+        :return: a Future resolving to a DisableOutcome. It doesn't raise.
+        """
+        return self.executor.submit(self._kill_switch_disabler.disable)
 
     def get_app_configuration(self) -> AppConfig:
         """Return object with app specific configurations."""

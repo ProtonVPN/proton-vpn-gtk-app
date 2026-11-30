@@ -373,3 +373,84 @@ def test_on_vpn_drop_trigger_force_refresh_after_expired_certificate_event_is_re
     vpn_monitor.vpn_drop_callback(event)
 
     async_executor.submit.assert_called_with(vpn_data_refresher.force_refresh_certificate)
+
+
+def _kill_switch_permission_denied_state() -> states.Error:
+    return states.Error(
+        context=states.StateContext(event=events.KillSwitchPermissionDenied(context=None))
+    )
+
+
+def test_on_vpn_drop_does_not_schedule_a_reconnection_when_the_kill_switch_is_owned_by_another_user(
+    vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+):
+    reconnector = VPNReconnector(
+        vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+    )
+    vpn_connector.current_state = _kill_switch_permission_denied_state()
+
+    vpn_monitor.vpn_drop_callback(vpn_connector.current_state.context.event)
+    process_gtk_events()
+
+    assert not reconnector.is_reconnection_scheduled
+
+
+@pytest.mark.parametrize("callback_name", ["network_up_callback", "session_unlocked_callback"])
+def test_network_up_or_session_unlocked_does_not_schedule_a_reconnection_when_the_kill_switch_is_owned_by_another_user(
+    callback_name,
+    vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+):
+    reconnector = VPNReconnector(
+        vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+    )
+    vpn_connector.current_state = _kill_switch_permission_denied_state()
+    monitor = network_monitor if callback_name == "network_up_callback" else session_monitor
+
+    getattr(monitor, callback_name)()
+
+    assert not reconnector.is_reconnection_scheduled
+
+
+def test_reconnect_now_connects_to_the_server_of_the_current_connection_right_away(
+    vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+):
+    reconnector = VPNReconnector(
+        vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+    )
+    connection = Mock(server_id="server-id", protocol="wireguard", backend="linuxnetworkmanager")
+    vpn_connector.current_connection = connection
+    vpn_server = vpn_connector.get_vpn_server.return_value
+
+    assert reconnector.reconnect_now()
+
+    vpn_data_refresher.server_list.get_by_id.assert_called_once_with("server-id")
+    async_executor.submit.assert_called_once_with(
+        vpn_connector.connect, vpn_server, "wireguard", "linuxnetworkmanager"
+    )
+    assert reconnector.retry_counter == 0
+    assert not reconnector.is_reconnection_scheduled
+
+
+def test_reconnect_now_returns_false_when_the_server_is_no_longer_in_the_server_list(
+    vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+):
+    reconnector = VPNReconnector(
+        vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+    )
+    vpn_connector.current_connection = Mock(server_id="removed-server-id")
+    vpn_data_refresher.server_list.get_by_id.return_value = None
+
+    assert not reconnector.reconnect_now()
+    async_executor.submit.assert_not_called()
+
+
+def test_reconnect_now_returns_false_when_there_is_no_connection(
+    vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+):
+    reconnector = VPNReconnector(
+        vpn_connector, vpn_data_refresher, vpn_monitor, network_monitor, session_monitor, async_executor
+    )
+    vpn_connector.current_connection = None
+
+    assert not reconnector.reconnect_now()
+    async_executor.submit.assert_not_called()

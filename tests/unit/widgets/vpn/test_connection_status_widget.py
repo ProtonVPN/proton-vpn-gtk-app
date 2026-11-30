@@ -549,3 +549,49 @@ def test_nothing_is_announced_when_free_rescope_is_off():
     widget.connection_status_update(_connected_state())
 
     assert announcer.messages == []
+
+
+def _error_state(event_type) -> states.Error:
+    state = states.Error()
+    state.context.event = event_type(EventContext(connection=Mock()))
+    state.context.connection = Mock(server_name="CH#1")
+    return state
+
+
+def test_kill_switch_permission_denied_shows_the_kill_switch_owned_dialog():
+    ks_dialog = Mock()
+    widget = VPNConnectionStatusWidget(make_controller(), Mock(), kill_switch_owned_dialog=ks_dialog)
+
+    widget.connection_status_update(_error_state(events.KillSwitchPermissionDenied))
+
+    ks_dialog.show.assert_called_once()
+    assert widget.accessible_details == "Kill switch turned on by another user"
+
+
+@pytest.mark.parametrize("event_type", [
+    events.StateTaskFailed,
+    events.UnexpectedError,
+    events.Timeout,
+    events.TunnelSetupFailed,
+])
+def test_other_errors_do_not_show_the_kill_switch_owned_dialog(event_type):
+    ks_dialog = Mock()
+    widget = VPNConnectionStatusWidget(make_controller(), Mock(), kill_switch_owned_dialog=ks_dialog)
+
+    widget.connection_status_update(_error_state(event_type))
+
+    ks_dialog.show.assert_not_called()
+
+
+@pytest.mark.parametrize("state_type", [
+    states.Disconnected, states.Disconnecting, states.Connecting, states.Connected,
+])
+def test_leaving_the_error_state_closes_the_kill_switch_owned_dialog(state_type):
+    ks_dialog = Mock()
+    widget = VPNConnectionStatusWidget(make_controller(), Mock(), kill_switch_owned_dialog=ks_dialog)
+    state = state_type()
+    state.context.connection = Mock(server_name="CH#1")
+
+    widget.connection_status_update(state)
+
+    ks_dialog.close.assert_called_once()

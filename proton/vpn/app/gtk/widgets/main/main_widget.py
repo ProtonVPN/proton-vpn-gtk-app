@@ -22,6 +22,7 @@ along with ProtonVPN.  If not, see <https://www.gnu.org/licenses/>.
 """
 from typing import Union, TYPE_CHECKING, Optional
 
+from gi.repository import GLib
 from proton.vpn.connection import states
 from proton.vpn.app.gtk import Gtk
 from proton.vpn.app.gtk.translator import C_
@@ -48,6 +49,12 @@ class MainWidget(Gtk.Overlay):
     SESSION_EXPIRED_ERROR_MESSAGE = C_("message", "Your session has expired. "
                                                   "Please sign in again.")
     SESSION_EXPIRED_ERROR_TITLE = C_("title", "Invalid Session")
+    # Shown when the app finds a sign-in the API holds until the user verifies it's them,
+    # e.g. because the app quit during the verification.
+    SIGN_IN_NOT_VERIFIED_TITLE = C_("title", "Human verification")
+    SIGN_IN_NOT_VERIFIED_MESSAGE = C_(
+        "message", "Your last sign-in wasn't verified. Please sign in again."
+    )
     LEARN_MORE_URL = "https://protonvpn.com/support/linux-gui-setup"
     LEARN_MORE_LABEL = C_("button", "Learn more")
 
@@ -87,6 +94,7 @@ class MainWidget(Gtk.Overlay):
         self._controller = controller
         self._main_window = main_window
         self._connected_signals: list[tuple[int, Gtk.Widget]] = []
+        self._logging_out_unverified_sign_in = False
 
         self._notifications = notifications or Notifications(
             main_window, NotificationBar()
@@ -198,6 +206,26 @@ class MainWidget(Gtk.Overlay):
         session was already cleared: the login page is shown with the error."""
         self._display_login_widget()
         self.notifications.show_error_message(error_message)
+
+    def on_sign_in_not_verified(self):
+        """This method is called by the exception handler when the API holds the
+        session until the user verifies it's them, which only a new sign-in can do.
+        Every request of that session fails the same way, so it signs out only once."""
+        if self._logging_out_unverified_sign_in:
+            return
+        self._logging_out_unverified_sign_in = True
+        future = self._controller.logout()
+        future.add_done_callback(
+            lambda _: GLib.idle_add(self._on_unverified_sign_in_logged_out)
+        )
+
+    def _on_unverified_sign_in_logged_out(self):
+        self._logging_out_unverified_sign_in = False
+        self.notifications.show_error_dialog(
+            title=self.SIGN_IN_NOT_VERIFIED_TITLE,
+            message=self.SIGN_IN_NOT_VERIFIED_MESSAGE
+        )
+        self._display_login_widget()
 
     def logout(self):
         """Logs out the user."""

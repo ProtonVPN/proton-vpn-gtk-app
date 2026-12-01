@@ -39,6 +39,7 @@ from proton.vpn.core.recents import RecentConnection
 from proton.vpn.core.settings import Settings
 from proton.vpn.killswitch.disabler import KillSwitchDisabler
 from proton.vpn.session.exceptions import ServerNotFoundError
+from proton.vpn.session.human_verification import BrowserHumanVerification
 from proton.vpn.session.servers import ServerFeatureEnum, TierEnum
 from proton.vpn.session.session import \
     ClientConfig, \
@@ -128,14 +129,29 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
             async_executor=self.executor
         )
 
-    def login(self, username: str, password: str) -> Future:
+    def login(
+            self, username: str, password: str,
+            human_verification: Optional[BrowserHumanVerification] = None
+    ) -> Future:
         """
         Logs the user in.
         :param username:
         :param password:
+        :param human_verification: the verification the user completed in a browser, after a
+            previous login required one without being authenticated.
         :return: A Future object wrapping the result of the login API call.
         """
-        return self.executor.submit(self._api.login, username, password)
+        return self.executor.submit(
+            self._api.login, username, password, human_verification=human_verification
+        )
+
+    def submit_human_verification(self, human_verification: BrowserHumanVerification) -> Future:
+        """
+        Submits the verification the user completed in a browser, after a login required one
+        while authenticated: the API holds that session until then.
+        :return: A Future object wrapping the result of the verification.
+        """
+        return self.executor.submit(self._api.submit_human_verification, human_verification)
 
     def submit_2fa_code(self, code: str) -> Future:
         """

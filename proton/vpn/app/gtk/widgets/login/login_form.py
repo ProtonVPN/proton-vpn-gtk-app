@@ -21,15 +21,19 @@ You should have received a copy of the GNU General Public License
 along with ProtonVPN.  If not, see <https://www.gnu.org/licenses/>.
 """
 from concurrent.futures import Future
+from typing import Optional
 
 from gi.repository import GLib, GObject
 
+from proton.vpn.session.dataclasses import LoginResult
+from proton.vpn.session.human_verification import BrowserHumanVerification
 from proton.vpn import logging
 
 from proton.vpn.app.gtk import Gtk
 from proton.vpn.app.gtk.controller import Controller
 from proton.vpn.app.gtk.translator import C_
 from proton.vpn.app.gtk.utils.safe_signal_connect import safe_signal_connect
+from proton.vpn.app.gtk.widgets.login.human_verification_dialog import HumanVerificationDialog
 from proton.vpn.app.gtk.widgets.login.logo import ProtonVPNLogo
 from proton.vpn.app.gtk.widgets.login.password_entry import PasswordEntry
 from proton.vpn.app.gtk.widgets.main.notifications import Notifications
@@ -53,6 +57,12 @@ class LoginForm(Gtk.Box):  # pylint: disable=R0902
     INVALID_USERNAME_MESSAGE = C_("error", "Invalid username.")
     # Error message displayed if credentials are invalid.
     INCORRECT_CREDENTIALS_MESSAGE = C_("error", "Incorrect credentials.")
+    # Error message displayed when the verification wasn't completed.
+    HUMAN_VERIFICATION_FAILED_MESSAGE = C_(
+        "error", "Human verification failed. Please try again."
+    )
+    # Message displayed while a sign-in that didn't complete its verification is signed out.
+    SIGNING_OUT_MESSAGE = C_("message", "Signing out...")
 
     def __init__(
         self,
@@ -68,6 +78,7 @@ class LoginForm(Gtk.Box):  # pylint: disable=R0902
         self._controller = controller
         self._notifications = notifications
         self._overlay_widget = overlay_widget
+        self._human_verification_dialog: Optional[HumanVerificationDialog] = None
 
         self.append(ProtonVPNLogo())
 
@@ -117,15 +128,30 @@ class LoginForm(Gtk.Box):  # pylint: disable=R0902
 
     def _on_login_button_clicked(self, _):
         logger.info("Clicked on login", category="UI", subcategory="LOGIN", event="CLICK")
+        self._login()
+
+    def _login(self, human_verification: Optional[BrowserHumanVerification] = None):
         self._overlay_widget.show(
             DefaultLoadingWidget(self.LOGGING_IN_MESSAGE)
         )
-        future = self._controller.login(self.username, self.password)
+        future = self._controller.login(
+            self.username, self.password, human_verification=human_verification
+        )
         future.add_done_callback(
             lambda future: GLib.idle_add(self._on_login_result, future)
         )
 
-    def _on_login_result(self, future: Future):
+    def _submit_human_verification(self, human_verification: BrowserHumanVerification):
+        self._overlay_widget.show(
+            DefaultLoadingWidget(self.LOGGING_IN_MESSAGE)
+        )
+        future = self._controller.submit_human_verification(human_verification)
+        future.add_done_callback(
+            lambda future: GLib.idle_add(self._on_login_result, future, True)
+        )
+
+    def _on_login_result(self, future: Future, releasing_held_sign_in: bool = False):
+        self._overlay_widget.hide()
         try:
             result = future.result()
         except ValueError as error:
@@ -136,8 +162,14 @@ class LoginForm(Gtk.Box):  # pylint: disable=R0902
             )
             self.emit("login-error")
             return
-        finally:
-            self._overlay_widget.hide()
+        except Exception:
+            if releasing_held_sign_in:
+                self._stop_signing_in()
+            raise
+
+        if result.human_verification_required:
+            self._on_human_verification_required(result)
+            return
 
         if result.authenticated:
             self._signal_user_authenticated(result.twofa_required)
@@ -148,6 +180,76 @@ class LoginForm(Gtk.Box):  # pylint: disable=R0902
                 subcategory="LOGIN", event="RESULT"
             )
             self.emit("login-error")
+
+    def _on_human_verification_required(self, result: LoginResult):
+        logger.info(
+            "Human verification required", category="APP", subcategory="LOGIN", event="RESULT"
+        )
+        if not result.human_verification:
+            # The API rejected the completed verification: signing in again brings a new one.
+            self._stop_signing_in(self.HUMAN_VERIFICATION_FAILED_MESSAGE, clear_password=True)
+            return
+
+        self._human_verification_dialog = HumanVerificationDialog(
+            self.get_root(), result.human_verification
+        )
+        safe_signal_connect(
+            self._human_verification_dialog, "response",
+            self._on_human_verification_dialog_response
+        )
+        self._human_verification_dialog.present()
+
+    def _on_human_verification_dialog_response(
+            self, dialog: HumanVerificationDialog, response: Gtk.ResponseType
+    ):
+        dialog.destroy()
+        self._human_verification_dialog = None
+        if response != Gtk.ResponseType.OK:
+            logger.info(
+                "Human verification cancelled", category="UI", subcategory="LOGIN",
+                event="CLICK"
+            )
+            self._stop_signing_in()
+            return
+
+        if self._controller.user_logged_in:
+            # Signed in and held until verified: the verification alone releases the session.
+            self._submit_human_verification(dialog.verification)
+        else:
+            self._login(human_verification=dialog.verification)
+
+    def _stop_signing_in(self, message: Optional[str] = None, clear_password: bool = False):
+        """Ends a sign-in that didn't complete its human verification.
+
+        The API asks to verify some sign-ins after letting them through, holding the session
+        until then, so that session is logged out rather than kept for the next start.
+        """
+        if clear_password:
+            self.password = ""  # nosec B105
+        if not self._controller.user_logged_in:
+            self._end_signing_in(message)
+            return
+
+        self._overlay_widget.show(DefaultLoadingWidget(self.SIGNING_OUT_MESSAGE))
+        future = self._controller.logout()
+        future.add_done_callback(
+            lambda future: GLib.idle_add(self._on_held_sign_in_logged_out, future, message)
+        )
+
+    def _on_held_sign_in_logged_out(self, future: Future, message: Optional[str]):
+        self._overlay_widget.hide()
+        try:
+            future.result()
+        except Exception:  # pylint: disable=broad-except
+            # The app logs the held session out at its next start instead.
+            logger.exception("Logging out the held sign-in failed")
+        self._end_signing_in(message)
+
+    def _end_signing_in(self, message: Optional[str]):
+        if message:
+            self._notifications.show_error_message(message)
+            logger.warning(message, category="APP", subcategory="LOGIN", event="RESULT")
+        self.emit("login-error")
 
     def _on_entry_changed(self, _):
         """Toggles login button state based on username and password lengths."""
@@ -174,6 +276,9 @@ class LoginForm(Gtk.Box):  # pylint: disable=R0902
     def reset(self):
         """Resets the state of the login/2fa forms."""
         self._notifications.hide_message()
+        if self._human_verification_dialog:
+            self._human_verification_dialog.destroy()
+            self._human_verification_dialog = None
         self.username = ""
         self.password = ""  # nosec B105
         self._username_entry.grab_focus()

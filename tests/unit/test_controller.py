@@ -1,6 +1,7 @@
 from unittest.mock import Mock, patch
 import pytest
 
+from proton.vpn.session.human_verification import BrowserHumanVerification
 from proton.vpn.app.gtk.controller import Controller
 from proton.vpn.session.dataclasses import NPSSurveyResponse
 from proton.vpn.session.exceptions import ServerNotFoundError
@@ -455,3 +456,41 @@ def test_connections_not_asked_to_be_recorded_are_not_recorded_by_the_api(connec
     connect(controller)
 
     assert executor_mock.submit.call_args.kwargs == {"record_recent": False}
+
+
+def test_login_passes_the_human_verification_to_the_api():
+    mock_executor = Mock()
+    mock_api = Mock()
+    controller = Controller(
+        executor=mock_executor,
+        exception_handler=Mock(),
+        api=mock_api,
+        vpn_reconnector=Mock(),
+        app_config=Mock()
+    )
+    verification = BrowserHumanVerification("https://verify.proton.me/", "hv-token", "captcha")
+
+    controller.login("username", "password", human_verification=verification)
+
+    mock_executor.submit.assert_called_once_with(
+        mock_api.login, "username", "password", human_verification=verification
+    )
+
+
+def test_submit_human_verification_passes_it_to_the_api():
+    mock_executor = Mock()
+    mock_api = Mock()
+    controller = Controller(
+        executor=mock_executor,
+        exception_handler=Mock(),
+        api=mock_api,
+        vpn_reconnector=Mock(),
+        app_config=Mock()
+    )
+    verification = BrowserHumanVerification(
+        "https://verify.proton.me/", "hv-token", "ownership-email,ownership-sms"
+    )
+
+    controller.submit_human_verification(verification)
+
+    mock_executor.submit.assert_called_once_with(mock_api.submit_human_verification, verification)

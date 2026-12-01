@@ -16,6 +16,7 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with ProtonVPN.  If not, see <https://www.gnu.org/licenses/>.
 """
+from concurrent.futures import Future
 from unittest.mock import Mock
 from proton.session.exceptions import ProtonAPIMissingScopeError
 
@@ -26,6 +27,7 @@ from proton.vpn.app.gtk.widgets.main.main_widget import MainWidget
 
 from proton.vpn.app.gtk.widgets.main.notification_bar import NotificationBar
 from proton.vpn.app.gtk.widgets.main.loading_widget import OverlayWidget
+from tests.unit.testing_utils import process_gtk_events
 
 
 def test_main_widget_initially_shows_login_widget_if_the_user_did_not_log_in_yet():
@@ -94,6 +96,38 @@ def test_main_widget_switches_from_vpn_to_login_widget_after_logout():
 
     assert main_widget.active_widget is main_widget.login_widget
     assert main_window_mock.header_bar.menu.logout_enabled is False
+
+
+def test_main_widget_logs_an_unverified_sign_in_out_once_and_shows_login_widget():
+    notifications_mock = Mock()
+    notifications_mock.notification_bar = NotificationBar()
+    controller_mock = Mock()
+    controller_mock.get_settings.return_value.killswitch = 0
+    logout = Future()
+    controller_mock.logout.return_value = logout
+    main_widget = MainWidget(
+        controller=controller_mock,
+        main_window=Mock(),
+        notifications=notifications_mock,
+        overlay_widget=OverlayWidget()
+    )
+    main_widget.vpn_widget = main_widget._create_vpn_widget()
+    main_widget.active_widget = main_widget.vpn_widget
+
+    # Every request of a held session fails, so the exception handler reports it more than once.
+    main_widget.on_sign_in_not_verified()
+    main_widget.on_sign_in_not_verified()
+    controller_mock.logout.assert_called_once_with()
+    assert main_widget.active_widget is main_widget.vpn_widget
+
+    logout.set_result(None)
+    process_gtk_events()
+
+    assert main_widget.active_widget is main_widget.login_widget
+    notifications_mock.show_error_dialog.assert_called_once_with(
+        title=MainWidget.SIGN_IN_NOT_VERIFIED_TITLE,
+        message=MainWidget.SIGN_IN_NOT_VERIFIED_MESSAGE
+    )
 
 
 def test_main_widget_switches_to_login_widget_and_shows_error_dialog_on_session_expired_error():

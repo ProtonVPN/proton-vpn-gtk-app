@@ -29,7 +29,7 @@ from proton.vpn.app.gtk.translator import C_
 from proton.vpn.connection.exceptions import AuthenticationError, \
     HardJailedTwoFAError, NotYetValidCertificateError
 from proton.session.exceptions import ProtonAPINotReachable, ProtonAPIError, \
-    ProtonAPIAuthenticationNeeded, ProtonAPIMissingScopeError
+    ProtonAPIAuthenticationNeeded, ProtonAPIMissingScopeError, ProtonAPIHumanVerificationNeeded
 from proton.vpn.session.exceptions import AppVersionNotSupportedError, ServerNotFoundError
 from proton.vpn import logging
 
@@ -180,6 +180,16 @@ class ExceptionHandler:
         if self.main_widget:
             self.main_widget.on_session_expired()
 
+    def _on_proton_api_human_verification_needed(self):
+        # The sign-in form handles human verification, so outside it this is a sign-in that
+        # didn't complete one, held by the API, e.g. because the app quit while it was asked.
+        logger.warning(
+            "Human verification required outside sign-in.",
+            category="API", event="WARNING"
+        )
+        if self.main_widget:
+            self.main_widget.on_sign_in_not_verified()
+
     def _on_proton_api_not_reachable(self, exc_type, exc_value, exc_traceback):
         if self.main_widget:
             self.main_widget.notifications.show_error_message(
@@ -251,6 +261,9 @@ class ExceptionHandler:
     def _on_proton_api_error(self, exc_type, exc_value, exc_traceback):
         if isinstance(exc_value, AppVersionNotSupportedError):
             self._on_app_version_not_supported(exc_type, exc_value, exc_traceback)
+            return
+        if isinstance(exc_value, ProtonAPIHumanVerificationNeeded):
+            self._on_proton_api_human_verification_needed()
             return
         if self.main_widget:
             self.main_widget.notifications.show_error_message(exc_value.error)

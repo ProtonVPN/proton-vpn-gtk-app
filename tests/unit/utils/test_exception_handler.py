@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 from proton.session.exceptions import ProtonAPINotReachable, ProtonAPIError, \
-    ProtonAPIAuthenticationNeeded, ProtonAPIMissingScopeError
+    ProtonAPIAuthenticationNeeded, ProtonAPIMissingScopeError, ProtonAPIHumanVerificationNeeded
 from proton.vpn.connection.exceptions import NotYetValidCertificateError
 from proton.vpn.session.exceptions import AppVersionNotSupportedError
 
@@ -122,6 +122,22 @@ def test_handle_exceptions_showing_error_dialogs(
         title=error_title,
         message=error_message
     )
+
+
+def test_handle_human_verification_needed_outside_sign_in_logs_the_held_sign_in_out():
+    main_widget_mock = Mock(MainWidget)
+    exception_handler = ExceptionHandler(main_widget=main_widget_mock)
+
+    exception_handler.handle_exception(
+        exc_type=ProtonAPIHumanVerificationNeeded,
+        exc_value=ProtonAPIHumanVerificationNeeded(
+            422, [], {"Code": 9001, "Error": "Human verification required"}
+        ),
+        exc_traceback=None
+    )
+
+    main_widget_mock.on_sign_in_not_verified.assert_called_once()
+    main_widget_mock.notifications.show_error_message.assert_not_called()
 
 
 def test_handle_authentication_needed_exception_calls_main_widget_on_session_expired():

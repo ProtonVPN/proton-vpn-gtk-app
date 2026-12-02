@@ -245,10 +245,6 @@ def test_assert_connection_related_entries_are_hidden_when_user_has_logged_out(c
             True, False, True, True
         ),
         (
-            states.Disconnected(), states.Connecting(),
-            True, False, False, True
-        ),
-        (
             states.Connected(), states.Disconnecting(),
             False, True, True, False
         ),
@@ -286,6 +282,71 @@ def test_assert_connection_related_entries_are_properly_displayed_when_vpn_conne
     assert tray_indicator.display_disconnect_entry == disconnect_entry_final_view_state
     assert tray_indicator.enable_connect_entry == connect_entry_enabled
     assert tray_indicator.enable_disconnect_entry == disconnect_entry_enabled
+
+
+def connection_entries(tray_icon_mock):
+    """The connection entries (label, enabled) added to the menu: the only ones added with an enabled argument."""
+    return [(call.args[0], call.args[2]) for call in tray_icon_mock.add_menu_item.call_args_list if len(call.args) == 3]
+
+
+@pytest.mark.parametrize(
+    "initial_state, new_states, expected_entries",
+    [
+        (states.Disconnected(), [states.Connecting()], [("Cancel Connection", True)]),
+        (states.Disconnected(), [states.Connecting(), states.Disconnecting()], [("Cancel Connection", False)]),
+        (states.Disconnected(), [states.Connecting(), states.Disconnected()], [("Connect", True)]),
+        (states.Disconnected(), [states.Connecting(), states.Connected()], [("Disconnect", True)]),
+        (states.Disconnected(), [states.Connecting(), states.Error()], [("Cancel Connection", True)]),
+        (states.Connected(), [states.Error()], [("Cancel Connection", True)]),
+        (
+            states.Disconnected(),
+            [states.Connecting(), states.Error(), states.Disconnecting(), states.Disconnected()],
+            [("Connect", True)]
+        ),
+    ]
+)
+def test_cancel_connection_entry_replaces_connect_and_disconnect_entries_while_connecting_or_on_error(
+    initial_state, new_states, expected_entries, controller_mock, tray_detection_mock
+):
+    indicator_mock = Mock()
+    main_window = Mock()
+    main_window.get_visible.return_value = True
+
+    controller_mock.user_logged_in = True
+    controller_mock.current_connection_status = initial_state
+
+    tray_indicator = TrayIndicator(controller=controller_mock, tray_icon=indicator_mock,tray_availability_detection=tray_detection_mock)
+    tray_indicator.setup(main_window)
+    process_gtk_events()
+
+    for new_state in new_states:
+        indicator_mock.add_menu_item.reset_mock()
+        tray_indicator.status_update(new_state)
+        process_gtk_events()
+
+    assert connection_entries(indicator_mock) == expected_entries
+
+
+def test_cancel_connection_entry_disconnects_from_vpn_when_activated(controller_mock, tray_detection_mock):
+    indicator_mock = Mock()
+    main_window = Mock()
+    main_window.get_visible.return_value = True
+
+    controller_mock.user_logged_in = True
+    controller_mock.current_connection_status = states.Disconnected()
+
+    tray_indicator = TrayIndicator(controller=controller_mock, tray_icon=indicator_mock,tray_availability_detection=tray_detection_mock)
+    tray_indicator.setup(main_window)
+    process_gtk_events()
+
+    indicator_mock.add_menu_item.reset_mock()
+    tray_indicator.status_update(states.Connecting())
+    process_gtk_events()
+
+    cancel_entry_callback = next(call.args[1] for call in indicator_mock.add_menu_item.call_args_list
+                                 if call.args[0] == "Cancel Connection")
+    cancel_entry_callback()
+    controller_mock.disconnect.assert_called_once()
 
 
 def test_connect_entry_connects_to_vpn_when_activated(controller_mock,tray_detection_mock):

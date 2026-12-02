@@ -4,9 +4,13 @@ The kill switch is machine-wide: once a user turns it on, only that user or root
 here (uid 0), through passwordless sudo: run these scenarios on a test VM, never on your workstation.
 
 The app and api-core are imported as installed, or from PYTHONPATH (a branch's checkout).
+On a leased machine (gui_helpers.machine) the commands, the password prompt's keyboard and the test session app are
+the machine's.
 """
 import subprocess
 from pathlib import Path
+
+from gui_helpers import on_machine
 
 KILL_SWITCH = ["me.proton.vpn.kill_switch", "/me/proton/vpn/kill_switch", "me.proton.vpn.kill_switch"]
 OWNER_FILE = "/var/lib/Proton/VPN/firewall-kill-switch.json"
@@ -14,12 +18,11 @@ OWNER_FILE = "/var/lib/Proton/VPN/firewall-kill-switch.json"
 # me.proton.vpn.kill-switch.disable.policy).
 PASSWORD_PROMPT_MESSAGE = "Authentication is required to turn off the Proton VPN kill switch"
 TEST_SESSION_APP = Path(__file__).resolve().parent / "fake_session_app.py"
-TEST_SESSION_APP_LOG = Path("results/fake-session-app.log")
 
 
 def run(args: list[str], check: bool = True) -> subprocess.CompletedProcess:
     """Run a command (no shell), its output captured."""
-    result = subprocess.run(args, capture_output=True, text=True, check=False)
+    result = on_machine("subprocess").run(args, capture_output=True, text=True, check=False)
     if check and result.returncode:
         raise RuntimeError(f"{args!r} failed ({result.returncode}): {result.stdout}{result.stderr}")
     return result
@@ -62,17 +65,15 @@ class MutterKeyboard:
     ESCAPE, RETURN = 0xff1b, 0xff0d  # X keysyms
 
     def __init__(self):
-        from gi.repository import Gio, GLib  # pylint: disable=import-outside-toplevel
-        self._glib = GLib
-        self._bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self._gio, self._glib = on_machine("gi.repository.Gio"), on_machine("gi.repository.GLib")
+        self._bus = self._gio.bus_get_sync(self._gio.BusType.SESSION)
         self._session = self._call("/org/gnome/Mutter/RemoteDesktop", self.BUS_NAME, "CreateSession", reply="(o)")[0]
         self._call(self._session, self.SESSION_INTERFACE, "Start")
 
     def _call(self, path, interface, method, args=None, reply=None):
-        from gi.repository import Gio  # pylint: disable=import-outside-toplevel
         return self._bus.call_sync(self.BUS_NAME, path, interface, method, args,
                                    self._glib.VariantType(reply) if reply else None,
-                                   Gio.DBusCallFlags.NONE, -1, None)
+                                   self._gio.DBusCallFlags.NONE, -1, None)
 
     def press(self, keysym: int) -> None:
         for pressed in (True, False):

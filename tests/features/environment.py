@@ -1,17 +1,14 @@
 """behave hooks: read tests/features/.env, skip @skip scenarios (and all of them without a desktop), close Proton
-VPN after each scenario, undo the kill switch scenarios' changes, sign out at the end if a scenario opened the app."""
+VPN after each scenario, undo the kill switch scenarios' changes, sign out at the end if a scenario opened the app.
+With a machines plugin installed (entry point group behave.machines, e.g. gluon): each scenario on a machine it
+leases into context.vm, reset after it, the app driven there through gluon's GUI bridge (gui_helpers.machine)."""
 
 import os
 import sys
+from importlib.metadata import entry_points
 from pathlib import Path
 
-from gui_helpers import (
-    get_application,
-    sign_out,
-    start_app,
-    stop_app,
-    wait_for_start_screen,
-)
+import gui_helpers
 from kill_switch_helpers import turn_off_kill_switch_as_root
 
 ENV_FILE = Path(__file__).resolve().parent / ".env"
@@ -48,10 +45,23 @@ def apply_dont_write_bytecode() -> None:
         sys.dont_write_bytecode = True
 
 
+def load_machines_plugin():
+    """The installed machines plugin, None if there is none.
+
+    A plugin's package declares a module in the behave.machines entry point group, e.g. gluon's pyproject.toml:
+    [project.entry-points."behave.machines"] gluon = "gluon.behave". Installing the package registers that module, and
+    its functions (before_all, before_scenario, before_step) are behave hooks this file calls.
+    """
+    return next((ep.load() for ep in entry_points(group="behave.machines")), None)
+
+
 def before_all(context):
     load_env_file(ENV_FILE)
     apply_pythonpath()
     apply_dont_write_bytecode()
+    context.machines = load_machines_plugin()
+    if context.machines:
+        context.machines.before_all(context)
 
 
 def has_display() -> bool:
@@ -61,27 +71,47 @@ def has_display() -> bool:
 def before_scenario(context, scenario):
     context.app_process = None
     context.kill_switch_touched = False
-    tags = scenario.effective_tags
-    if "skip" in tags:
+    if "skip" in scenario.effective_tags:
         scenario.skip("tagged @skip")
+        return
+    if context.machines:
+        context.machines.before_scenario(context, scenario)
+    if vm := getattr(context, "vm", None):
+        from gluon import bridge  # pylint: disable=import-outside-toplevel  a leased machine is gluon's
+
+        gui_helpers.machine = bridge.connect(vm)
     elif not has_display():
         scenario.skip("the app needs a desktop session: no WAYLAND_DISPLAY or DISPLAY")
 
 
+def before_step(context, step):
+    if context.machines:
+        context.machines.before_step(context, step)
+
+
 def after_scenario(context, scenario):
-    if context.app_process is not None:
-        stop_app(context.app_process)
-    if context.kill_switch_touched:
-        turn_off_kill_switch_as_root()
+    try:
+        if context.app_process is not None:
+            gui_helpers.stop_app(context.app_process)
+            if vm := getattr(context, "vm", None):
+                vm.get(gui_helpers.MACHINE_LOG_PATH, gui_helpers.LOG_PATH)
+        if context.kill_switch_touched:
+            turn_off_kill_switch_as_root()
+    finally:
+        if gui_helpers.machine is not None:
+            gui_helpers.machine.close()
+            gui_helpers.machine = None
 
 
 def after_all(context):
+    if context.machines is not None:  # a plugin's machines are reset when given back
+        return
     if not context.config.userdata.get("app_opened"):
         return  # No scenario opened Proton VPN, so none signed in.
-    process = start_app()
+    process = gui_helpers.start_app()
     try:
-        application = get_application(process)
-        if wait_for_start_screen(application):
-            sign_out(application)
+        application = gui_helpers.get_application(process)
+        if gui_helpers.wait_for_start_screen(application):
+            gui_helpers.sign_out(application)
     finally:
-        stop_app(process)
+        gui_helpers.stop_app(process)

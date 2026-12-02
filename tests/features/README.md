@@ -106,5 +106,18 @@ behave --dry-run                                # check every step has a definit
 behave --stop                                   # stop at the first failure
 ```
 
-The app's output goes to `results/`. `--dry-run` lists every step as untested. It can also report a
+## Running on gluon VMs
+
+With gluon installed, each scenario runs on a VM of its own, reset after it, from `-D gluon-provision=NAME` (a GUI one: `gui@debian-13`, the released app; gluon's default, `cli@debian-13`, has no
+desktop). Without gluon, they run on this machine. `environment.py` runs the hooks of the installed plugin of the
+`behave.machines` entry point group, which puts the scenario's machine in `context.vm`, and connects gluon's GUI bridge
+to the VM's GNOME session in `gui_helpers.machine`. The steps and `gui_helpers` run here, the same code as without a
+VM: only the app's process and its accessibility tree (dogtail) are the VM's (`on_machine`). The accounts stay here. `-D gluon-record=always` records each scenario's video, the steps drawn on
+it. Options and `-D gluon-*` overrides: `python3 -c 'import gluon.behave; help(gluon.behave)'`.
+
+```sh
+behave -D gluon-provision=gui@debian-13
+```
+
+The app's output goes to `tests/features/results/protonvpn-app.log` (copied from the VM, when it runs there). `--dry-run` lists every step as untested. It can also report a
 Rule holding a Scenario Outline as failed: a behave 1.3 reporting quirk, nothing ran.

@@ -1,20 +1,24 @@
 """Helpers the steps and hooks share: start Proton VPN, find and act on its widgets over AT-SPI (dogtail), read the test
-accounts.
+accounts. They drive the app on machine: gluon's GUI bridge to the GNOME session of the machine the plugin leased
+for the scenario (environment.py sets it), None: this machine. Only what touches the machine goes through it, the app's
+process and its accessibility tree (on_machine); the rest runs here.
 
 The app runs in the C locale, so a widget's name is the English string of the app's source (proton/vpn/app/gtk/).
-dogtail.tree is imported inside the functions: at import time it binds to the accessibility bus.
+dogtail.tree is imported when needed (on_machine): at import time it binds to the accessibility bus.
 """
 
+import importlib
 import os
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep
 
 APP_COMMAND = "protonvpn-app"
-LOG_PATH = Path("results/protonvpn-app.log")
+LOG_PATH = Path(__file__).resolve().parent / "results" / "protonvpn-app.log"
+# On a leased machine; environment.py copies it to LOG_PATH after the scenario.
+MACHINE_LOG_PATH = "/var/tmp/protonvpn-app.log"
 # gettext returns the untranslated (English) strings in the C locale: the widget names.
 ENGLISH = {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
 TIMEOUT = 60
@@ -28,6 +32,17 @@ MENU_ACTIONS = {"Settings": "win.settings", "Sign out": "win.logout", "Quit": "w
 # What libatspi raises when the app answers after its timeout: the app still does the action.
 NO_REPLY = "Did not receive a reply"
 
+machine = None  # gluon's GUI bridge to the scenario's leased machine (an rpyc connection), set by environment.py
+
+
+def on_machine(module: str):
+    """module as imported on machine (through the bridge: its calls run there), or here."""
+    return machine.modules[module] if machine else importlib.import_module(module)
+
+
+def log_path() -> str:
+    return MACHINE_LOG_PATH if machine else str(LOG_PATH)
+
 
 def wait_until(condition: Callable[[], object], timeout: float = TIMEOUT) -> bool:
     """Poll condition() until it is true; False if it still is not after timeout seconds."""
@@ -39,14 +54,28 @@ def wait_until(condition: Callable[[], object], timeout: float = TIMEOUT) -> boo
     return True
 
 
-def start_app() -> subprocess.Popen:
-    """Start Proton VPN, its output in LOG_PATH. A Proton VPN already running is closed first."""
-    subprocess.run(["pkill", "-x", APP_COMMAND], check=False)
-    wait_until(lambda: subprocess.run(["pgrep", "-x", APP_COMMAND], capture_output=True, check=False).returncode)
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with LOG_PATH.open("wb") as log:
-        return subprocess.Popen([APP_COMMAND], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True, env={**os.environ, **ENGLISH})
+def copy_to_machine(local: Path) -> str:
+    """The path of the file local on machine: copied to /var/tmp there when it's a leased one."""
+    if not machine:
+        return str(local)
+    remote = f"/var/tmp/{local.name}"
+    with on_machine("builtins").open(remote, "w") as file:
+        file.write(local.read_text())
+    return remote
+
+
+def start_app(command: tuple[str, ...] = (APP_COMMAND,)) -> subprocess.Popen:
+    """Start Proton VPN (command), its output in log_path(). A Proton VPN already running is closed first."""
+    machine_subprocess, machine_os = on_machine("subprocess"), on_machine("os")
+    machine_subprocess.run(["pkill", "-x", APP_COMMAND], check=False)
+    pgrep = ["pgrep", "-x", APP_COMMAND]
+    wait_until(lambda: machine_subprocess.run(pgrep, capture_output=True, check=False).returncode)
+    machine_os.makedirs(machine_os.path.dirname(log_path()), exist_ok=True)
+    env = machine_os.environ.copy()
+    env.update(ENGLISH)
+    with on_machine("builtins").open(log_path(), "wb") as log:
+        return machine_subprocess.Popen(list(command), stdin=machine_subprocess.DEVNULL, stdout=log,
+                                       stderr=machine_subprocess.STDOUT, start_new_session=True, env=env)
 
 
 def stop_app(process: subprocess.Popen) -> None:
@@ -62,18 +91,17 @@ def stop_app(process: subprocess.Popen) -> None:
 
 def get_application(process: subprocess.Popen):
     """Return Proton VPN's node in the accessibility tree, fail at once if the app exits before it shows."""
-    from dogtail.tree import root
-
-    own_name = Path(sys.argv[0]).name
+    root = on_machine("dogtail.tree").root
+    own_name = Path(on_machine("sys").argv[0]).name
     deadline = monotonic() + TIMEOUT
     while monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"{APP_COMMAND} exited with code {process.returncode}, see {LOG_PATH}")
+            raise RuntimeError(f"{APP_COMMAND} exited with code {process.returncode}, see {log_path()}")
         for application in root.applications():
             if "proton" in application.name.lower() and application.name != own_name:
                 return application
         sleep(1)
-    raise RuntimeError(f"Proton VPN not in the accessibility tree within {TIMEOUT} s, see {LOG_PATH}")
+    raise RuntimeError(f"Proton VPN not in the accessibility tree within {TIMEOUT} s, see {log_path()}")
 
 
 def find_node(parent, predicate: Callable[[object], bool]):
@@ -106,12 +134,9 @@ def placeholder(node) -> str:
 
 def act(node, action: str) -> None:
     """Do a node's named action ("click", "activate"...) over AT-SPI."""
-    from dogtail.accessibles.accessible_actions import ActionNotSupported
-    from gi.repository import GLib
-
     try:
         node.do_action_named(action)
-    except (ActionNotSupported, GLib.Error) as error:
+    except Exception as error:  # noqa: BLE001 dogtail's ActionNotSupported or GLib.Error, raised on machine
         if NO_REPLY not in str(error):
             raise
 
@@ -169,8 +194,10 @@ def is_signed_in(application) -> bool:
 
 
 def is_signed_out(application) -> bool:
-    """The sign-in form shows: its password field (widgets/login/login_form.py)."""
-    return find_node(application, lambda x: x.role_name == "password text" and x.showing) is not None
+    """The sign-in form shows: its password field (widgets/login/login_form.py). GTK 4.18 (Debian 13) exposes it as
+    a plain "text" whose placeholder is "Password", not as "password text"."""
+    return find_node(application, lambda x: x.showing and (
+        x.role_name == "password text" or (x.role_name in TEXT_ROLES and placeholder(x) == "Password"))) is not None
 
 
 def wait_for_start_screen(application) -> bool:

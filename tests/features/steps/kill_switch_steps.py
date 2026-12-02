@@ -1,14 +1,21 @@
 """Steps of kill_switch_owned.feature."""
 import os
 from time import monotonic, sleep
-import subprocess
-import sys
 
 from behave import given, then, when
-from gui_helpers import ENGLISH, click_on, find_node, get_application, wait_for_start_screen, wait_until
+from gui_helpers import (
+    click_on,
+    copy_to_machine,
+    find_node,
+    get_application,
+    log_path,
+    on_machine,
+    start_app,
+    wait_for_start_screen,
+    wait_until,
+)
 from kill_switch_helpers import (
     TEST_SESSION_APP,
-    TEST_SESSION_APP_LOG,
     kill_switch_tables,
     PASSWORD_PROMPT_MESSAGE,
     MutterKeyboard,
@@ -35,7 +42,7 @@ def step_another_user_turned_on(context):
 
 def password_prompt(application_name: str = "gnome-shell"):
     """GNOME Shell's password prompt for turning off the kill switch, once it shows (None after TIMEOUT)."""
-    from dogtail.tree import root  # pylint: disable=import-outside-toplevel
+    root = on_machine("dogtail.tree").root
 
     def find():
         shell = next((app for app in root.applications() if app.name == application_name), None)
@@ -89,19 +96,16 @@ def step_owned_by_another_user(context):
 
 @then("the kill switch is owned by me")
 def step_owned_by_me(context):
-    assert wait_until(lambda: owner_uid() == os.getuid(), TIMEOUT), f"owner uid {owner_uid()}, not {os.getuid()}"
+    uid = on_machine("os").getuid()
+    assert wait_until(lambda: owner_uid() == uid, TIMEOUT), f"owner uid {owner_uid()}, not {uid}"
 
 
 @given("Proton VPN is open with a test session")
 def step_open_with_test_session(context):
-    TEST_SESSION_APP_LOG.parent.mkdir(parents=True, exist_ok=True)
-    with TEST_SESSION_APP_LOG.open("wb") as log:
-        context.app_process = subprocess.Popen(  # environment.py's after_scenario stops it
-            [sys.executable, str(TEST_SESSION_APP)], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True, env={**os.environ, **ENGLISH},
-        )
+    # environment.py's after_scenario stops it
+    context.app_process = start_app((on_machine("sys").executable, copy_to_machine(TEST_SESSION_APP)))
     context.application = get_application(context.app_process)
-    assert wait_for_start_screen(context.application), f"Not signed in, see {TEST_SESSION_APP_LOG}"
+    assert wait_for_start_screen(context.application), f"Not signed in, see {log_path()}"
 
 
 @when('I click on "{label}" in the dialog')

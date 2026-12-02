@@ -1,4 +1,6 @@
 variables:
+  # ci-libraries' runner-pipeline.yml: behave's options on the runner; the videos land in the job dir's recordings/
+  RUNNER_BEHAVE_FLAGS: -D gluon-provision=ci-gui@${DISTRO}@proton-vpn-gtk-app@${SOURCE} -D gluon-record=always
   GIT_SUBMODULE_STRATEGY: recursive
   GIT_SUBMODULE_DEPTH: 1
   L10N_ENABLED: "true"
@@ -10,8 +12,10 @@ variables:
 
 include:
  - project: 'ProtonVPN/Linux/integration/ci-libraries'
-   ref: develop
-   file: 'develop-pipeline.yml'
+   ref: 'develop'
+   file:
+     - 'develop-pipeline.yml'
+     - 'runner-pipeline.yml'
  - component: gitlab.protontech.ch/translations/ci/standard@~latest
    inputs:
       stage: l10n

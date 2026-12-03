@@ -71,7 +71,7 @@ class RowContent(Gtk.Box):  # pylint: disable=too-many-instance-attributes
 
         self._label = Gtk.Label()
         self._label.set_halign(Gtk.Align.START)
-        self._label.set_hexpand(True)
+        self._subtitle_label = _subtitle_label()
 
         self._feature_icons_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self._feature_icons_box.set_spacing(10)
@@ -80,7 +80,7 @@ class RowContent(Gtk.Box):  # pylint: disable=too-many-instance-attributes
         self._server_load = ServerLoad(0)
         self._server_load.set_visible(False)
 
-        self._leave_box.append(self._label)
+        self._leave_box.append(_name_box(self._label, self._subtitle_label))
         self._leave_box.append(self._feature_icons_box)
         self._leave_box.append(self._server_load)
 
@@ -88,7 +88,7 @@ class RowContent(Gtk.Box):  # pylint: disable=too-many-instance-attributes
         # Mirrors _label from the leave child: shows the row name on the left.
         self._hover_name_label = Gtk.Label()
         self._hover_name_label.set_halign(Gtk.Align.START)
-        self._hover_name_label.set_hexpand(True)
+        self._hover_subtitle_label = _subtitle_label()
 
         # Shows the action text ("Connect" or "Upgrade") on the right.
         self._hover_action_label = Gtk.Label()
@@ -99,7 +99,9 @@ class RowContent(Gtk.Box):  # pylint: disable=too-many-instance-attributes
             orientation=Gtk.Orientation.HORIZONTAL, spacing=10
         )
         self._hover_button_content.add_css_class("row-hover-box")
-        self._hover_button_content.append(self._hover_name_label)
+        self._hover_button_content.append(
+            _name_box(self._hover_name_label, self._hover_subtitle_label)
+        )
         self._hover_button_content.append(self._hover_action_label)
 
         self.action_button = Gtk.Button()
@@ -163,6 +165,9 @@ class RowContent(Gtk.Box):  # pylint: disable=too-many-instance-attributes
             self._server_load.set_visible(False)
 
         self._label.set_text(row_data.name)
+        for subtitle_label in (self._subtitle_label, self._hover_subtitle_label):
+            subtitle_label.set_text(row_data.subtitle or "")
+            subtitle_label.set_visible(row_data.subtitle is not None)
 
         feature_icons = self._build_feature_icons(row_data)
         self._feature_icons = feature_icons
@@ -290,6 +295,13 @@ class RowContent(Gtk.Box):  # pylint: disable=too-many-instance-attributes
         return self._label.get_text()
 
     @property
+    def subtitle(self) -> Optional[str]:
+        """Returns the text shown below the name, or None if there is none."""
+        if self._subtitle_label.get_visible():
+            return self._subtitle_label.get_text()
+        return None
+
+    @property
     def expanded(self):
         """Returns whether the row is expanded showing children rows if any."""
         return self._expanded
@@ -394,3 +406,22 @@ class RowContent(Gtk.Box):  # pylint: disable=too-many-instance-attributes
         for icon in self._feature_icons:
             self._feature_icons_box.remove(icon)
         self._feature_icons = []
+
+
+def _subtitle_label() -> Gtk.Label:
+    label = Gtk.Label()
+    label.set_halign(Gtk.Align.START)
+    label.add_css_class("dim-label")
+    label.add_css_class("row-subtitle")
+    label.set_visible(False)
+    return label
+
+
+def _name_box(name_label: Gtk.Label, subtitle_label: Gtk.Label) -> Gtk.Box:
+    """The name, with the subtitle below it when there is one."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.set_hexpand(True)
+    box.set_valign(Gtk.Align.CENTER)
+    box.append(name_label)
+    box.append(subtitle_label)
+    return box

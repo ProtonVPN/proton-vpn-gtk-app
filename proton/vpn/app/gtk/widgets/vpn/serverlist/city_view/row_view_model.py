@@ -47,6 +47,7 @@ class RowViewModel:  # pylint: disable=too-many-instance-attributes
     toggable: bool
     connect_button_tooltip: str
     upgrade_required: bool = False
+    subtitle: Optional[str] = None  # shown below the name, e.g. "Zurich - CH#12"
     load: Optional[int] = None
     secure_core_countries: Optional[Tuple[str, str]] = None  # (entry_name, exit_name)
     icon_factory: Optional[Callable[[], Gtk.Widget]] = None

@@ -23,7 +23,9 @@ import pytest
 from proton.vpn.connection.states import (
     Connected, Connecting, Disconnected, Disconnecting, Error, StateContext
 )
-from proton.vpn.core.recents import CountryRecent, Recents
+from proton.vpn.core.connection_request import ConnectionRequest
+from proton.vpn.core.recents import Recents
+from proton.vpn.session.servers import LogicalServer, ServerFeatureEnum
 
 from proton.vpn.app.gtk.controller import Controller
 from proton.vpn.app.gtk.utils.country import get_localized_country_name
@@ -31,12 +33,29 @@ from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.recents_section import 
     DISPLAYED_RECENTS_LIMIT, RecentsSection
 )
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.utils import get_children
-from proton.vpn.app.gtk.widgets.vpn.serverlist.icons import CountryFlagIcon, RecentIcon
+from proton.vpn.app.gtk.widgets.vpn.serverlist.icons import (
+    CountryFlagIcon, P2PIcon, RecentIcon, SmartRoutingIcon, TORIcon
+)
 from tests.unit.testing_utils import process_gtk_events
 
 
+def _country(code: str) -> ConnectionRequest:
+    return ConnectionRequest(country=code)
+
+
+CH_12 = ConnectionRequest(server_name="CH#12")
+
+
 def _recents(*codes) -> Recents:
-    return Recents(tuple(CountryRecent(exit_country=code) for code in codes))
+    return Recents(tuple(_country(code) for code in codes))
+
+
+def _ch_12_server(features=0, host_country=None) -> LogicalServer:
+    return LogicalServer({
+        "ID": "ch-12", "Name": "CH#12", "Status": 1, "Servers": [{"Status": 1}],
+        "Tier": 2, "ExitCountry": "CH", "City": "Zurich",
+        "Features": features, "HostCountry": host_country,
+    })
 
 
 def _done_future(result=None, error=None) -> Future:
@@ -53,6 +72,7 @@ def _controller(recents=None, error=None, recents_enabled=True, active=None):
     controller.recents_enabled = recents_enabled
     controller.active_recent = active
     controller.load_recents.return_value = _done_future(recents, error)
+    controller.server_list.get_by_name.return_value = _ch_12_server()
     return controller
 
 
@@ -95,12 +115,69 @@ def test_recents_section_displays_recent_country_elements():
     assert all(row.action_text == "Connect" for row in section.rows)
 
 
-def test_clicking_connect_on_a_recent_country_connects_to_it_and_records_it_again():
-    section, controller = _loaded_section(_recents("DE", "FR"))
+@pytest.mark.parametrize("recent", [_country("FR"), CH_12])
+def test_clicking_connect_on_a_recent_connects_to_its_request_and_records_it_again(recent):
+    section, controller = _loaded_section(Recents((_country("DE"), recent)))
 
     section.rows[1].click_action_button()
 
-    controller.connect_to_country.assert_called_once_with("FR", record_recent=True)
+    controller.connect.assert_called_once_with(recent, record_recent=True)
+
+
+def test_a_recent_server_shows_the_country_and_city_of_the_live_server_and_its_name():
+    section, controller = _loaded_section(Recents((CH_12,)))
+
+    row = section.rows[0]
+    controller.server_list.get_by_name.assert_called_with("CH#12")
+    assert row.label == get_localized_country_name("CH")
+    assert row.subtitle == "Zurich - CH#12"
+    assert row.connect_button_tooltip == "Connect to CH#12"
+    clock, flag = get_children(row.icon)
+    assert isinstance(clock, RecentIcon)
+    assert isinstance(flag, CountryFlagIcon)
+
+
+def test_a_recent_country_has_no_subtitle():
+    section, _ = _loaded_section(_recents("DE"))
+
+    assert section.rows[0].subtitle is None
+
+
+def test_a_recent_server_shows_the_same_feature_icons_as_in_the_server_list():
+    controller = _controller(Recents((CH_12,)))
+    controller.server_list.get_by_name.return_value = _ch_12_server(
+        features=ServerFeatureEnum.P2P | ServerFeatureEnum.TOR, host_country="DE"
+    )
+    section = RecentsSection(controller)
+
+    section.load()
+    process_gtk_events()
+
+    icon_types = {type(icon) for icon in section.rows[0].get_feature_icons()}
+    assert icon_types == {P2PIcon, TORIcon, SmartRoutingIcon}
+
+
+def test_rebuild_shows_the_latest_server_data_even_if_the_recents_are_unchanged():
+    controller = _controller(Recents((CH_12,)))
+    section = RecentsSection(controller)
+    section.load()
+    process_gtk_events()
+
+    controller.server_list.get_by_name.return_value = _ch_12_server(
+        features=ServerFeatureEnum.P2P
+    )
+    section.rebuild()
+    process_gtk_events()
+
+    icon_types = {type(icon) for icon in section.rows[0].get_feature_icons()}
+    assert icon_types == {P2PIcon}
+
+
+def test_the_active_recent_server_is_hidden_but_its_country_is_not():
+    section, _ = _loaded_section(Recents((CH_12, _country("CH"))), active=CH_12)
+
+    assert _labels(section) == [get_localized_country_name("CH")]
+    assert section.rows[0].subtitle is None
 
 
 def test_recents_section_is_hidden_when_there_are_no_recents():
@@ -166,7 +243,7 @@ def test_clear_removes_the_rows_and_hides_the_section():
 @pytest.mark.parametrize("connection_state", [Connecting(), Connected(), Error()])
 def test_the_recent_of_the_current_connection_is_hidden(connection_state):
     section, controller = _loaded_section(_recents("DE", "FR"))
-    controller.active_recent = CountryRecent(exit_country="DE")
+    controller.active_recent = _country("DE")
 
     section.connection_status_update(connection_state)
 
@@ -175,7 +252,7 @@ def test_the_recent_of_the_current_connection_is_hidden(connection_state):
 
 def test_the_active_recent_stays_hidden_while_switching_servers():
     section, controller = _loaded_section(_recents("DE", "FR"))
-    controller.active_recent = CountryRecent(exit_country="FR")
+    controller.active_recent = _country("FR")
 
     section.connection_status_update(Disconnected(StateContext(reconnection=Mock())))
     process_gtk_events()
@@ -185,7 +262,7 @@ def test_the_active_recent_stays_hidden_while_switching_servers():
 
 def test_all_recents_are_shown_once_disconnected_even_if_still_marked_active():
     section, controller = _loaded_section(
-        _recents("DE", "FR"), active=CountryRecent(exit_country="DE")
+        _recents("DE", "FR"), active=_country("DE")
     )
 
     section.connection_status_update(Disconnected())
@@ -197,7 +274,7 @@ def test_all_recents_are_shown_once_disconnected_even_if_still_marked_active():
 
 
 def test_recents_section_is_hidden_when_the_only_recent_is_the_active_one():
-    section, _ = _loaded_section(_recents("DE"), active=CountryRecent(exit_country="DE"))
+    section, _ = _loaded_section(_recents("DE"), active=_country("DE"))
 
     assert not section.get_visible()
 
@@ -215,7 +292,7 @@ def test_at_most_the_display_limit_of_recents_is_shown():
 def test_hiding_the_active_recent_reveals_the_one_beyond_the_display_limit():
     codes = ["AD", "BE", "CA", "DE", "ES", "FR"]
 
-    section, _ = _loaded_section(_recents(*codes), active=CountryRecent(exit_country="AD"))
+    section, _ = _loaded_section(_recents(*codes), active=_country("AD"))
 
     assert _labels(section) == [get_localized_country_name(code) for code in codes[1:]]
 

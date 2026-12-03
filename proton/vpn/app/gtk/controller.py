@@ -35,7 +35,7 @@ from proton.vpn.core.api import ProtonVPNAPI, VPNAccount
 from proton.vpn.core.session_holder import ClientTypeMetadata
 from proton.vpn.core.vpnconnector import VPNConnector
 from proton.vpn.core.cache_handler import CacheHandler
-from proton.vpn.core.recents import RecentConnection
+from proton.vpn.core.connection_request import ConnectionRequest
 from proton.vpn.core.settings import Settings
 from proton.vpn.killswitch.disabler import KillSwitchDisabler
 from proton.vpn.session.exceptions import ServerNotFoundError
@@ -289,6 +289,17 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         """
         return self.executor.submit(self._api.connect_to_server, server_name)
 
+    def connect(self, request: ConnectionRequest, record_recent: bool = False) -> Future:
+        """
+        Establishes a VPN connection to the server the request resolves to.
+        :param request: What to connect to.
+        :param record_recent: Whether to add the request to the recent
+        connections once the connection succeeds.
+        :return: A Future object that resolves once the connection reaches the
+        "connected" state.
+        """
+        return self.executor.submit(self._api.connect, request, record_recent=record_recent)
+
     def change_server(self) -> Future:
         """
         Reconnects to another randomly picked server.
@@ -519,7 +530,7 @@ class Controller:  # pylint: disable=too-many-public-methods, too-many-instance-
         return self._api.recents_enabled
 
     @property
-    def active_recent(self) -> Optional[RecentConnection]:
+    def active_recent(self) -> Optional[ConnectionRequest]:
         """The recent the current connection was started from, if any."""
         return self._api.active_recent
 

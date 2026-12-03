@@ -22,7 +22,8 @@ from unittest.mock import Mock
 
 import pytest
 from proton.vpn.connection.states import Disconnected
-from proton.vpn.core.recents import CountryRecent, Recents
+from proton.vpn.core.connection_request import ConnectionRequest
+from proton.vpn.core.recents import Recents
 from proton.vpn.session.servers import ServerList
 
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.serverlist import ServerListWidget
@@ -176,7 +177,9 @@ def test_focus_on_entry_connects_directly_when_name_contains_hash():
 
     widget.focus_on_entry(None, "JP#1")
 
-    mock_controller.connect_to_server.assert_called_once_with("JP#1")
+    mock_controller.connect.assert_called_once_with(
+        ConnectionRequest(server_name="JP#1"), record_recent=True
+    )
 
 
 def test_focus_on_entry_focuses_country_row_when_name_matches_country():
@@ -286,7 +289,7 @@ def _controller_with_recents(recents_enabled=True, recents=None, error=None):
 
 
 def test_server_list_widget_displays_the_recents_loaded_when_displayed():
-    recents = Recents((CountryRecent(exit_country="AR"),))
+    recents = Recents((ConnectionRequest(country="AR"),))
     widget = ServerListWidget(controller=_controller_with_recents(recents=recents))
 
     widget.display(user_tier=PLUS_TIER, server_list=SERVER_LIST)
@@ -312,7 +315,7 @@ def test_server_list_widget_passes_connection_states_to_the_recents_section():
     widget.display(user_tier=PLUS_TIER, server_list=SERVER_LIST)
     process_gtk_events()
     controller.load_recents.return_value = _done_future(
-        Recents((CountryRecent(exit_country="AR"),))
+        Recents((ConnectionRequest(country="AR"),))
     )
 
     widget.connection_status_update(Disconnected())

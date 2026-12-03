@@ -123,6 +123,30 @@ def test_row_content_dimmed_class_cleared_on_reset():
     assert not row_content.has_css_class("dimmed")
 
 
+def test_row_content_displays_the_subtitle_below_the_name():
+    row_content = RowContent()
+    row_content.display(row_data=_row_data(name="Switzerland", subtitle="Zurich - CH#12"))
+
+    assert row_content.label == "Switzerland"
+    assert row_content.subtitle == "Zurich - CH#12"
+
+
+def test_row_content_has_no_subtitle_by_default():
+    row_content = RowContent()
+    row_content.display(row_data=_row_data(name="Switzerland"))
+
+    assert row_content.subtitle is None
+
+
+def test_row_content_hides_the_subtitle_when_redisplayed_without_one():
+    row_content = RowContent()
+    row_content.display(row_data=_row_data(subtitle="Zurich - CH#12"))
+
+    row_content.display(row_data=_row_data())
+
+    assert row_content.subtitle is None
+
+
 def test_row_content_displays_server_features():
     row_content = RowContent()
     row_content.display(row_data=_row_data(

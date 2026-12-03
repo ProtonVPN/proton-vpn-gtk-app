@@ -27,6 +27,7 @@ from typing import List, Optional
 
 from gi.repository import GLib
 
+from proton.vpn.core.connection_request import ConnectionRequest
 from proton.vpn.session.servers import Location, TierEnum
 from proton.vpn.app.gtk import Gtk
 from proton.vpn.app.gtk.controller import Controller
@@ -153,7 +154,9 @@ class LocationRow(Gtk.Box):
             upgrade_required = upgrade_required_for_row(controller, self._user_tier, server)
 
             def on_connect():
-                future = controller.connect_to_server(server.name)
+                future = controller.connect(
+                    ConnectionRequest(server_name=server.name), record_recent=True
+                )
                 future.add_done_callback(lambda f: GLib.idle_add(f.result))
 
             row_data = RowViewModel(

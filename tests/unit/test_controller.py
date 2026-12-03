@@ -3,6 +3,7 @@ import pytest
 
 from proton.vpn.session.human_verification import BrowserHumanVerification
 from proton.vpn.app.gtk.controller import Controller
+from proton.vpn.core.connection_request import ConnectionRequest
 from proton.vpn.session.dataclasses import NPSSurveyResponse
 from proton.vpn.session.exceptions import ServerNotFoundError
 from proton.vpn.session.servers import LogicalServer, ServerList, TierEnum
@@ -229,6 +230,22 @@ def test_change_server_keeps_the_scope_of_the_last_requested_connection_across_r
     assert servers_connected_to() == [other_server_in_country.name, other_server_in_country.name]
 
 
+def test_change_server_keeps_the_country_after_connecting_through_a_request():
+    current_server = _server("1", exit_country="CA")
+    other_server_in_country = _server("2", exit_country="CA")
+    server_in_other_country = _server("3", exit_country="US")
+    controller, servers_connected_to = _controller_with_servers(
+        [current_server, other_server_in_country, server_in_other_country],
+        current_server_id=current_server.id
+    )
+    controller.connect_to_country("CA")
+    controller.connect(ConnectionRequest(server_name=server_in_other_country.name))
+
+    controller.change_server()
+
+    assert servers_connected_to() == [other_server_in_country.name]
+
+
 def test_submit_nps_survey_response_delegates_to_api():
     mock_executor = Mock()
     mock_api = Mock()
@@ -431,6 +448,22 @@ def _recents_controller():
         app_config=Mock(),
     )
     return controller, executor_mock
+
+
+@pytest.mark.parametrize("record_recent", [True, False])
+def test_connect_submits_the_request_to_the_api(record_recent):
+    executor_mock, api_mock = Mock(), Mock()
+    controller = Controller(
+        executor=executor_mock, exception_handler=Mock(), api=api_mock,
+        vpn_connector=Mock(), vpn_reconnector=Mock(), app_config=Mock(),
+    )
+    request = ConnectionRequest(server_name="CH#12")
+
+    controller.connect(request, record_recent=record_recent)
+
+    executor_mock.submit.assert_called_once_with(
+        api_mock.connect, request, record_recent=record_recent
+    )
 
 
 @pytest.mark.parametrize("connect", [

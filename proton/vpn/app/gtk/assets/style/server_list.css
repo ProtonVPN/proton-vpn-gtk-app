@@ -35,6 +35,10 @@
     margin-right: 4px;
 }
 
+#server-list-widget .row-content .row-subtitle {
+    font-size: smaller;
+}
+
 #server-list-widget #server-list-header-row,
 #server-list-widget #recents-section-header {
     /* Gap before the scrollbar */

@@ -22,13 +22,14 @@ along with ProtonVPN.  If not, see <https://www.gnu.org/licenses/>.
 from __future__ import annotations
 
 from concurrent.futures import Future
-from typing import List, Optional
+from typing import Callable, List, Optional
+
+from gi.repository import GLib
 
 from proton.vpn import logging as proton_logging
 from proton.vpn.connection import states
-from proton.vpn.core.recents import (
-    CountryRecent, RecentConnection, Recents, STORED_RECENTS_LIMIT
-)
+from proton.vpn.core.connection_request import ConnectionRequest
+from proton.vpn.core.recents import Recents, STORED_RECENTS_LIMIT
 
 from proton.vpn.app.gtk import Gtk
 from proton.vpn.app.gtk.controller import Controller
@@ -39,7 +40,6 @@ from proton.vpn.app.gtk.utils.safe_signal_connect import safe_signal_connect
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.row_content import RowContent
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.row_view_model import RowViewModel
 from proton.vpn.app.gtk.widgets.vpn.serverlist.city_view.utils import (
-    make_country_connect_callback,
     sync_rows_with_model_items,
 )
 from proton.vpn.app.gtk.widgets.vpn.serverlist.icons import CountryFlagIcon, RecentIcon
@@ -92,7 +92,7 @@ class RecentsSection(Gtk.Box):  # pylint: disable=too-many-instance-attributes
         self.append(self._revealer)
 
         self._rows: List[RowContent] = []
-        self._displayed: List[CountryRecent] = []
+        self._displayed: List[ConnectionRequest] = []
         self.expanded = True
         self.set_visible(False)
 
@@ -124,6 +124,15 @@ class RecentsSection(Gtk.Box):  # pylint: disable=too-many-instance-attributes
             return
 
         add_done_callback(self._controller.load_recents(), self._on_recents_loaded)
+
+    def rebuild(self):
+        """Loads the recents and rebuilds every row, even if the recents are unchanged.
+
+        Server rows read the server (city, features) from serverlist when they are built,
+        so they are rebuilt whenever the serverlist is.
+        """
+        self._displayed = []
+        self.load()
 
     def connection_status_update(self, connection_state: states.State):
         """Updates the section when the VPN connection state changes."""
@@ -161,25 +170,20 @@ class RecentsSection(Gtk.Box):  # pylint: disable=too-many-instance-attributes
         """Displays the loaded recents.
 
         The active one is hidden, since the connection card already shows it.
-        Recents of types this version can't display yet are skipped.
         """
         if self._recents is None:
             return
 
         active = self._active_recent()
-        countries = [
-            item for item in self._recents.items
-            if isinstance(item, CountryRecent)
-            and (active is None or item.key != active.key)
-        ][:DISPLAYED_RECENTS_LIMIT]
+        items = [item for item in self._recents.items if item != active][:DISPLAYED_RECENTS_LIMIT]
 
         # Rebuilding the rows resets them, e.g. the hovered Connect button,
-        # so they are only rebuilt when what they show has changed.
-        if countries == self._displayed:
+        # so they are only rebuilt when the displayed recents have changed.
+        if items == self._displayed:
             return
-        self._show(countries)
+        self._show(items)
 
-    def _active_recent(self) -> Optional[RecentConnection]:
+    def _active_recent(self) -> Optional[ConnectionRequest]:
         state = self._connection_state
         # Checked here and not left to the controller: the recorder forgets the
         # active recent on its own thread.
@@ -189,16 +193,16 @@ class RecentsSection(Gtk.Box):  # pylint: disable=too-many-instance-attributes
             return None
         return self._controller.active_recent
 
-    def _show(self, countries: List[CountryRecent]):
-        self._displayed = countries
+    def _show(self, items: List[ConnectionRequest]):
+        self._displayed = items
         sync_rows_with_model_items(
-            countries,
+            items,
             self._rows,
             self._rows_container,
             RowContent,
-            lambda row, recent: row.display(_country_row_view_model(self._controller, recent)),
+            lambda row, recent: row.display(_row_view_model(self._controller, recent)),
         )
-        self.set_visible(bool(countries))
+        self.set_visible(bool(items))
 
     @property
     def rows(self) -> List[RowContent]:
@@ -206,22 +210,59 @@ class RecentsSection(Gtk.Box):  # pylint: disable=too-many-instance-attributes
         return list(self._rows)
 
 
-def _country_row_view_model(controller: Controller, recent: CountryRecent) -> RowViewModel:
-    country_name = get_localized_country_name(recent.exit_country)
+def _row_view_model(controller: Controller, recent: ConnectionRequest) -> RowViewModel:
+    # Core skips items with unknown fields, so every
+    # recent is either a server or a country.
+    if recent.server_name:
+        return _server_row_view_model(controller, recent)
+    return _country_row_view_model(controller, recent)
+
+
+def _country_row_view_model(controller: Controller, recent: ConnectionRequest) -> RowViewModel:
+    country_code = recent.country
+    country_name = get_localized_country_name(country_code)
     return RowViewModel(
         name=country_name,
-        on_connect=make_country_connect_callback(controller, recent.exit_country),
+        on_connect=_connect_callback(controller, recent),
         # Recents are only shown to paid users, so every row is connectable.
         free=True,
         under_maintenance=False,
         features=set(),
         smart_routing=False,
         toggable=False,
-        icon_factory=lambda: _recent_icon(CountryFlagIcon(recent.exit_country)),
+        icon_factory=lambda: _recent_icon(CountryFlagIcon(country_code)),
         connect_button_tooltip=C_("tooltip", "Connect to {country_name}").format(
             country_name=country_name
         ),
     )
+
+
+def _server_row_view_model(controller: Controller, recent: ConnectionRequest) -> RowViewModel:
+    server_name = recent.server_name
+    # No country is stored on server recents: it is read from the the serverlist.
+    server = controller.server_list.get_by_name(server_name)
+    return RowViewModel(
+        name=get_localized_country_name(server.exit_country),
+        subtitle=f"{server.city} - {server_name}",
+        on_connect=_connect_callback(controller, recent),
+        # Recents are only shown to paid users, so every row is connectable.
+        free=True,
+        under_maintenance=False,
+        # The same feature icons as the server's row in the server list.
+        features=server.features,
+        smart_routing=server.smart_routing,
+        toggable=False,
+        icon_factory=lambda: _recent_icon(CountryFlagIcon(server.exit_country)),
+        connect_button_tooltip=C_("tooltip", "Connect to {name}").format(name=server_name),
+    )
+
+
+def _connect_callback(controller: Controller, recent: ConnectionRequest) -> Callable[[], None]:
+    """Returns a callback that connects to the recent and records it again."""
+    def on_connect():
+        future = controller.connect(recent, record_recent=True)
+        future.add_done_callback(lambda f: GLib.idle_add(f.result))
+    return on_connect
 
 
 def _recent_icon(place_icon: Gtk.Widget) -> Gtk.Box:

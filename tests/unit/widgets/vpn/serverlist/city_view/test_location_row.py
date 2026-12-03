@@ -20,6 +20,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from proton.vpn.core.connection_request import ConnectionRequest
 from proton.vpn.session.servers import Location, LogicalServer, TierEnum
 
 from proton.vpn.app.gtk.controller import Controller
@@ -55,6 +56,21 @@ def plus_and_free_servers():
         ]
     }
     return [LogicalServer(server) for server in api_response["LogicalServers"]]
+
+
+def test_server_row_connects_to_the_server_and_records_it_as_recent(plus_and_free_servers):
+    location = Location(name="Tokyo", servers=plus_and_free_servers)
+    location_row = LocationRow()
+    mock_controller = Mock(spec=Controller)
+    mock_controller.server_selection_requires_upgrade = False
+
+    location_row.display(mock_controller, location, TierEnum.PLUS, expanded=True)
+    process_gtk_events()
+    location_row.server_rows[0].click_action_button()
+
+    mock_controller.connect.assert_called_once_with(
+        ConnectionRequest(server_name="JP#9"), record_recent=True
+    )
 
 
 @pytest.mark.parametrize("user_tier, expected_servers", [

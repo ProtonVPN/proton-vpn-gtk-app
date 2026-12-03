@@ -27,6 +27,7 @@ from gi.repository import GLib
 from proton.vpn.app.gtk import Gtk
 from proton.vpn.app.gtk.controller import Controller
 from proton.vpn.app.gtk.translator import C_
+from proton.vpn.core.connection_request import ConnectionRequest
 from proton.vpn.session.dataclasses.servers import SecureCoreGroup
 from proton.vpn.session.servers import LogicalServer
 
@@ -160,7 +161,9 @@ class SecureCoreRow(Gtk.Box):
             entry_country_name = get_localized_country_name(server.entry_country)
 
             def on_connect():
-                future = controller.connect_to_server(server.name)
+                future = controller.connect(
+                    ConnectionRequest(server_name=server.name), record_recent=True
+                )
                 future.add_done_callback(lambda f: GLib.idle_add(f.result))
 
             row_data = RowViewModel(

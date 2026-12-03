@@ -33,6 +33,7 @@ from proton.vpn.app.gtk import Gtk
 from proton.vpn.app.gtk.controller import Controller
 from proton.vpn.app.gtk.utils.country import country_name_sort_key
 from proton.vpn.app.gtk.utils.safe_signal_connect import safe_signal_connect
+from proton.vpn.core.connection_request import ConnectionRequest
 from proton.vpn.session.servers import ServerList, TierEnum
 from proton.vpn.session.servers.server_list_fetcher import ServerListFetcher
 
@@ -94,7 +95,7 @@ class ServerListWidget(Gtk.ScrolledWindow):  # pylint: disable=too-many-instance
         """Builds and displays the server list."""
         self._user_tier = user_tier
         self._populate_countries(server_list)
-        self._recents_section.load()
+        self._recents_section.rebuild()
         self._controller.set_server_list_updated_callback(self._on_server_list_update)
         self._controller.set_server_loads_updated_callback(self._on_server_loads_update)
         self._controller.set_location_names_updated_callback(self._on_location_names_update)
@@ -106,7 +107,9 @@ class ServerListWidget(Gtk.ScrolledWindow):  # pylint: disable=too-many-instance
         # pylint: disable=duplicate-code
         # Server
         if "#" in name_to_search:
-            future = self._controller.connect_to_server(name_to_search)
+            future = self._controller.connect(
+                ConnectionRequest(server_name=name_to_search), record_recent=True
+            )
             future.add_done_callback(lambda f: GLib.idle_add(f.result))
             if self._search_entry:
                 self._search_entry.grab_focus()

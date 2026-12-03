@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from proton.vpn.core.connection_request import ConnectionRequest
 from proton.vpn.session.dataclasses.servers import SecureCoreGroup
 from proton.vpn.session.servers import LogicalServer, TierEnum
 
@@ -66,6 +67,22 @@ def test_secure_core_row_server_row_connect_tooltip_includes_both_countries(mult
     server_rows = _toggled_row(multi_server_group).server_rows
     assert server_rows[0].connect_button_tooltip == "Connect to Netherlands via Switzerland"
     assert server_rows[1].connect_button_tooltip == "Connect to Netherlands via Iceland"
+
+
+def test_secure_core_server_row_connects_to_the_server_and_records_it_as_recent(
+        multi_server_group
+):
+    row = SecureCoreRow()
+    mock_controller = Mock(spec=Controller)
+    mock_controller.server_selection_requires_upgrade = False
+
+    row.display(mock_controller, multi_server_group, TierEnum.PLUS, expanded=True)
+    process_gtk_events()
+    row.server_rows[1].click_action_button()
+
+    mock_controller.connect.assert_called_once_with(
+        ConnectionRequest(server_name="IS#1"), record_recent=True
+    )
 
 
 def test_secure_core_row_shows_server_rows_when_toggled(multi_server_group):

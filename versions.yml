@@ -1,3 +1,16 @@
+version: 4.22.0
+time: 2026/12/04 08:03
+author: Elena Švilpė
+email: elena.svilpe@proton.ch
+description:
+- "fix: [VPNLINUX-2025] Show the login page when the app version is no longer supported or invalid (Pep Llaneras)"
+- "feat: [VPNLINUX-2019] Handle kill switch owned by another user: modal + pkexec disable (Pep Llaneras)"
+- "feat: [VPNLINUX-349] Ask to complete human verification in the browser at sign-in (Fedora Lepcheska)"
+- "test: Run the behave tests on a generic machine (Nicola Sella)"
+- "feat: [VPNLINUX-2047] Allow cancelling connections from tray icon (Pep Llaneras)"
+- "ci: run behave on the remote runner (Nicola Sella)"
+- "feat: [VPNLINUX-1981] save and display server recents (Elena Švilpė)"
+---
 version: 4.21.0
 time: 2026/11/27 08:03
 author: Elena Švilpė

@@ -1,4 +1,10 @@
-## What's new (4.21.0)
+## What's new (4.22.0)
+- Bug fixes.
+- Improved how the app lets you know when an update is required.
+- You can now cancel a connection in progress from the tray icon menu. Thanks to [Anonymous941](https://github.com/Anonymous941).
+- Sign-in can now ask you to complete a human verification in your browser: a CAPTCHA, or a code sent to your recovery email or phone.
+
+## 4.21.0
 - Minor improvements.
 
 ## 4.20.0

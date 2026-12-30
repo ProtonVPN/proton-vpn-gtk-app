@@ -463,3 +463,26 @@ def test_setup_raises_exception_when_tray_not_supported_by_desktop_environment(c
     tray_indicator = TrayIndicator(controller=controller_mock,tray_availability_detection=tray_detection_mock)
     with pytest.raises(TrayIndicatorNotSupported):
         tray_indicator.setup(main_window)
+
+
+@pytest.mark.parametrize("window_visible", [True, False])
+def test_left_click_on_tray_icon_toggles_app_visibility(
+    window_visible, controller_mock, tray_detection_mock
+):
+    indicator_mock = Mock()
+    main_window = Mock()
+    main_window.get_visible.return_value = window_visible
+
+    tray_indicator = TrayIndicator(
+        controller=controller_mock,
+        tray_icon=indicator_mock,
+        tray_availability_detection=tray_detection_mock
+    )
+    tray_indicator.setup(main_window)
+
+    indicator_mock.set_left_click.assert_called_once()
+    left_click_callback = indicator_mock.set_left_click.call_args.args[0]
+    left_click_callback()
+    process_gtk_events()
+
+    main_window.set_visible.assert_called_once_with(not window_visible)

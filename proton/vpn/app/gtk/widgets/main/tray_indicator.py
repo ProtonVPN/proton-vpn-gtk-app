@@ -141,6 +141,9 @@ class TrayIndicator:
         self.status_update(self._controller.current_connection_status)
         self._controller.register_connection_status_subscriber(self)
         self._set_main_window(main_window=main_window)
+        self._tray.set_left_click(
+            self._on_toggle_app_visibility_menu_entry_clicked
+        )
 
     def is_setup(self) -> bool:
         """Returns whether this instance was already setup or not"""
